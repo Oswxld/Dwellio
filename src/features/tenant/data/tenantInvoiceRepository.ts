@@ -1,4 +1,4 @@
-import { supabase } from '../../../lib/supabase'
+import { tenantRequest } from '../../../lib/tenantSession'
 
 export type TenantInvoice = {
   id: string
@@ -9,7 +9,7 @@ export type TenantInvoice = {
   due_date: string | null
   period_start: string
   period_end: string
-  billing_context: string
+  invoice_type: string
   property_name: string
   unit_name: string
   tenant_name?: string
@@ -38,6 +38,8 @@ export type TenantInvoiceCharge = {
   charge_type: string
   description: string
   amount: number
+  quantity?: number | null
+  unit_rate?: number | null
   details: TenantInvoiceChargeDetail[]
 }
 
@@ -64,21 +66,18 @@ export type TenantInvoiceDetail = {
 }
 
 export async function fetchMyTenantInvoices(): Promise<TenantInvoice[]> {
-  const { data, error } = await supabase.rpc('get_my_tenant_invoices')
-  if (error) {
-    console.error('[TenantInvoices] Could not load invoices', error)
-    throw new Error(error.message)
+  // Paginate rather than silently omitting old invoices from history.
+  const invoices: TenantInvoice[] = []
+  const limit = 100
+  for (let offset = 0; offset <= 10000; offset += limit) {
+    const result = await tenantRequest<{ invoices: TenantInvoice[] }>('invoices', { limit, offset })
+    if (!Array.isArray(result.invoices)) throw new Error('Invalid invoice response.')
+    invoices.push(...result.invoices)
+    if (result.invoices.length < limit) return invoices
   }
-  return Array.isArray(data) ? data as TenantInvoice[] : []
+  throw new Error('Invoice history is too large to load in one view. Please contact management.')
 }
 
 export async function fetchMyTenantInvoiceDetail(id: string): Promise<TenantInvoiceDetail | null> {
-  const { data, error } = await supabase.rpc('get_my_tenant_invoice_detail', {
-    p_invoice_id: id,
-  })
-  if (error) {
-    console.error('[TenantInvoices] Could not load invoice details', { id, error })
-    throw new Error(error.message)
-  }
-  return data ? data as TenantInvoiceDetail : null
+  return (await tenantRequest<{ detail: TenantInvoiceDetail }>('invoice_detail', { invoice_id: id })).detail
 }

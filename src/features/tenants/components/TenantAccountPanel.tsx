@@ -81,7 +81,7 @@ export default function TenantAccountPanel({ organizationId, tenantId }: { organ
         <div className="ts-stack-sm">
           <Detail label="Organization code" value={code}/>
           <Detail label="Username" value={account.username ?? 'Not provisioned'}/>
-          <Detail label="Portal access" value={!account.username ? 'Not provisioned' : account.is_active ? (account.must_change_password ? 'Password change required' : 'Active') : 'Suspended'}/>
+          <Detail label="Portal access" value={!account.username ? 'Not provisioned' : account.is_active ? (account.login_locked ? 'Login locked — reset password' : account.must_change_password ? 'Password change required' : 'Active') : 'Suspended'}/>
         </div>
         {!account.username ? <div className="ts-form-stack">
           <label>Portal username<input value={username} maxLength={64} autoComplete="off" onChange={e => setUsername(e.target.value.toLowerCase())} placeholder="john.kamau"/></label>

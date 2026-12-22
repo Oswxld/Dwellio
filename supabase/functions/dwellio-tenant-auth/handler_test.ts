@@ -1,4 +1,4 @@
-import { hashPassword, verifyPassword, issueToken, tokenDigest, makeTemporaryPassword, isNewPassword } from "./crypto.ts";
+import { hashPassword, verifyPassword, issueToken, tokenDigest, makeTemporaryPassword, isNewPassword, createPepperedPasswordOps } from "./crypto.ts";
 import { createTenantHandler, RequestError, type TenantDependencies } from "./handler.ts";
 const equal=(actual:unknown,expected:unknown,message="")=>{if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error(message||"Unexpected result");};
 const ok=(value:unknown,message="assertion failed")=>{if(!value)throw Error(message);};
@@ -17,7 +17,7 @@ function fixture(){
   const deps:TenantDependencies={
     allowedOrigins:new Set([origin]),
     passwords:{
-      hash:async value=>{ok(value.length>=12);return "HASH_ONLY";},
+      hash:async value=>{ok(value.length>=4);return "HASH_ONLY";},
       verify:async(value,hash)=>{checks.push(hash);return value===password&&hash===stored;}
     },
     getLandlordId:async jwt=>{if(jwt!=="valid.landlord.jwt")throw new RequestError(401,"Landlord authentication required");return owner;},
@@ -31,6 +31,8 @@ function fixture(){
       }
       if(name==="admin_onboard_tenant")return {tenant_id:tenant,lease_id:version,organization_id:org,
         organization_code:"fixture-10",username:"james",lease_status:"pending_confirmation",unit_status:"reserved",password_hash:"DO_NOT_LEAK"};
+      if(name==="tenant_move_out_requests")return [];
+      if(name==="tenant_submit_move_out")return {request_id:version};
       if(name==="tenant_respond_lease")return {lease_id:version,status:"active"};
       if(name==="admin_credentials")return {...session,managed_auth_enabled:true,is_active:true,password_hash:"DO_NOT_LEAK"};
       if(name==="begin_password_change")return {allowed:true,password_hash:stored,credential_version:version};
@@ -114,7 +116,7 @@ Deno.test("password change verifies old password, forwards hash/version, and rot
   const r=await f.handler(req({action:"change_password",current_password:password,new_password:"A new fixture password 47!"},token));
   equal(r.status,200);const b=await r.json();equal(b.session.must_change_password,false);ok(b.token!==token);
   equal(f.calls[1].payload,{p_token_hash:await tokenDigest(token),p_credential_version:version,p_new_password_hash:"HASH_ONLY",p_new_token_hash:await tokenDigest(b.token)});
-  const short=await f.handler(req({action:"change_password",current_password:password,new_password:"short"},token));equal(short.status,400);
+  const short=await f.handler(req({action:"change_password",current_password:password,new_password:"123"},token));equal(short.status,400);
 });
 Deno.test("restricted CORS, unauthorized and invalid requests rejected without RPC",async()=>{
   const f=fixture();
@@ -155,6 +157,24 @@ Deno.test("lease response forwards only tenant token digest, lease ID and decisi
   equal(f.calls[0],{name:"tenant_respond_lease",payload:{p_token_hash:await tokenDigest(token),p_lease_id:version,p_decision:"accept"}});
   const invalid=await f.handler(req({action:"respond_lease",lease_id:version,decision:"forge"},token));equal(invalid.status,400);equal(f.calls.length,1);
 });
-Deno.test("new password minimum is exactly 12 characters",()=>{
-  ok(!isNewPassword("a".repeat(11)));ok(isNewPassword("a".repeat(12)));
+Deno.test("new password minimum is exactly 4 characters; obvious PINs rejected",()=>{
+  ok(!isNewPassword("752"));ok(isNewPassword("7529"));ok(!isNewPassword("1234"));ok(!isNewPassword("0000"));
 });
+Deno.test("actual server-peppered PIN hash cannot be verified without the correct secret",async()=>{
+  const one=await createPepperedPasswordOps("12".repeat(32)),two=await createPepperedPasswordOps("ab".repeat(32));
+  const hash=await one.hash("7529");ok(await one.verify("7529",hash));ok(!(await one.verify("7528",hash)));
+  ok(!(await two.verify("7529",hash)));ok(!(await verifyPassword("7529",hash)));
+});
+Deno.test("a non-obvious four-digit PIN is accepted by change password endpoint",async()=>{
+  const f=fixture(),token=issueToken();
+  const response=await f.handler(req({action:"change_password",current_password:password,new_password:"7529"},token));
+  equal(response.status,200);ok((await response.json()).token);
+});
+Deno.test("move-out endpoints forward only managed token digest and scoped inputs",async()=>{
+  const f=fixture(),token=issueToken();
+  const list=await f.handler(req({action:"move_out_requests",lease_id:version,tenant_id:"forged"},token));equal(list.status,200);
+  equal(f.calls[0],{name:"tenant_move_out_requests",payload:{p_token_hash:await tokenDigest(token),p_lease_id:version}});
+  const submit=await f.handler(req({action:"submit_move_out",lease_id:version,proposed_date:"2027-01-01",reason:"Fixture",tenant_id:"forged"},token));
+  equal(submit.status,200);equal(f.calls[1],{name:"tenant_submit_move_out",payload:{p_token_hash:await tokenDigest(token),p_lease_id:version,p_proposed_move_out_date:"2027-01-01",p_reason:"Fixture"}});
+});
+

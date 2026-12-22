@@ -15,8 +15,13 @@ function unb64(value: string): Uint8Array {
 export function isLoginPassword(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && encoder.encode(value).length <= 512;
 }
+// Prevent the most obvious four-digit choices; longer secrets are recommended.
+function isCommonShortSecret(value: string): boolean {
+  const common = new Set(["1234","4321","0000","1111","2222","3333","4444","5555","6666","7777","8888","9999","1212","1122","1230","2580","abcd","qwer","pass"]);
+  return common.has(value.toLowerCase());
+}
 export function isNewPassword(value: unknown): value is string {
-  return isLoginPassword(value) && [...value].length >= 12;
+  return isLoginPassword(value) && [...value].length >= 4 && !isCommonShortSecret(value);
 }
 export async function hashPassword(password: string): Promise<string> {
   if (!isNewPassword(password)) throw new Error("Invalid password");
@@ -49,4 +54,29 @@ export async function tokenDigest(token: string): Promise<string> {
 }
 export function makeTemporaryPassword(): string {
   return "Dw-" + b64(crypto.getRandomValues(new Uint8Array(18))).replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+
+
+// Production uses a high-entropy server-only pepper, independent of the DB.
+// HMAC before Argon2id prevents a database-only leak from exposing easy PINs.
+export async function createPepperedPasswordOps(pepper: string) {
+  if (!/^[0-9a-f]{64}$/i.test(pepper)) throw new Error("DWELLIO_PASSWORD_PEPPER must be 32 random bytes encoded as 64 hex characters");
+  const keyBytes = Uint8Array.from(pepper.match(/../g)!, b => parseInt(b, 16));
+  const key = await crypto.subtle.importKey("raw", keyBytes, {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  keyBytes.fill(0);
+  async function derive(password: string): Promise<string> {
+    const digest = await crypto.subtle.sign("HMAC", key, encoder.encode("dwellio-password-v1\0"+password));
+    return hex(new Uint8Array(digest));
+  }
+  return {
+    async hash(password: string) {
+      if (!isNewPassword(password)) throw new Error("Invalid password");
+      return hashPassword(await derive(password));
+    },
+    async verify(password: string, stored: string | null) {
+      if (!isLoginPassword(password)) return false;
+      return verifyPassword(await derive(password), stored);
+    },
+  };
 }

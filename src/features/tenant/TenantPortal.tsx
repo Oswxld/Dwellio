@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { supabase } from '../../lib/supabase'
+import type { TenantSession } from '../../lib/tenantSession'
 import {
   fetchTenantMoveOutRequests,
   fetchTenantPortal,
   submitTenantMoveOutRequest,
+  respondTenantLease,
   type TenantMoveOutRequest,
   type TenantPortalSnapshot,
 } from './data/tenantPortalRepository'
@@ -34,7 +35,8 @@ function leaseStatus(status: string | undefined) {
     active: 'Active',
     notice_given: 'Notice given',
     not_moved_in_yet: 'Awaiting move-in',
-    pending_confirmation: 'Pending confirmation',
+    pending_confirmation: 'Awaiting acceptance',
+    pending_acceptance: 'Awaiting acceptance',
     expired: 'Expired',
     terminated: 'Terminated',
     declined: 'Declined',
@@ -148,13 +150,13 @@ function TenantHome({ snapshot }: { snapshot: TenantPortalSnapshot }) {
   </>
 }
 
-function TenantProfile({ snapshot }: { snapshot: TenantPortalSnapshot }) {
+function TenantProfile({ snapshot, session, onPasswordChange, onSignOut }: { snapshot: TenantPortalSnapshot; session: TenantSession; onPasswordChange: () => void; onSignOut: () => void }) {
   const tenant = snapshot.tenant
   const contact = snapshot.emergency_contact
   const [help, setHelp] = useState(false)
   const details = [
     ['Full legal name', tenant.full_name],
-    ['Email address', tenant.email],
+    ['Email address', tenant.email || 'Not provided'],
     ['Phone number', tenant.phone],
     ['Identification type', tenant.identification_type.replaceAll('_', ' ')],
     ['Identification number', tenant.masked_identification_number || 'Not provided'],
@@ -189,6 +191,15 @@ function TenantProfile({ snapshot }: { snapshot: TenantPortalSnapshot }) {
         <div className="tenant-two-up"><div><span>Relationship</span><strong>{contact.relationship}</strong></div><div><span>Phone</span><strong>{contact.phone}</strong></div></div>
       </div> : <p className="tenant-muted">No emergency contact recorded.</p>}
     </Card>
+    <Card>
+      <div className="tenant-card-heading"><Icon name="key"/><h2>Portal login</h2></div>
+      <div className="tenant-detail-list">
+        <div className="tenant-detail"><div><span>Organization code</span><strong>{snapshot.organization.slug}</strong></div></div>
+        <div className="tenant-detail"><div><span>Username</span><strong>{session.username}</strong></div></div>
+      </div>
+      <button type="button" className="tenant-outline-button" onClick={onPasswordChange}>Change password or PIN</button>
+      <button type="button" className="tenant-outline-button" onClick={onSignOut}>Sign out</button>
+    </Card>
     <div className="tenant-info-card">
       <div className="tenant-card-heading"><Icon name="info" /><h2>Information updates</h2></div>
       <p>To correct your registered information, contact your property management team. These records cannot be edited in the tenant portal.</p>
@@ -198,7 +209,7 @@ function TenantProfile({ snapshot }: { snapshot: TenantPortalSnapshot }) {
   </>
 }
 
-function TenantLease({ snapshot }: { snapshot: TenantPortalSnapshot }) {
+function TenantLease({ snapshot, refresh }: { snapshot: TenantPortalSnapshot; refresh: () => Promise<void> }) {
   const lease = snapshot.lease
   const location = useLocation()
   const [requests, setRequests] = useState<TenantMoveOutRequest[]>([])
@@ -207,6 +218,8 @@ function TenantLease({ snapshot }: { snapshot: TenantPortalSnapshot }) {
   const [date, setDate] = useState('')
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const [leaseError, setLeaseError] = useState('')
+  const [responding, setResponding] = useState(false)
 
   const refreshRequests = useCallback(async () => {
     if (!lease) return
@@ -236,9 +249,19 @@ function TenantLease({ snapshot }: { snapshot: TenantPortalSnapshot }) {
   const pending = requests.find(r => r.status === 'pending')
   const accepted = requests.find(r => r.status === 'accepted')
   const canRequest = lease.status === 'active' && !pending && !accepted
+  const awaitingAcceptance = ['pending_confirmation','pending_acceptance'].includes(lease.status)
   const start = new Date(`${lease.start_date}T12:00:00`).getTime()
   const end = new Date(`${lease.end_date}T12:00:00`).getTime()
   const progress = end > start ? Math.max(0, Math.min(100, ((Date.now() - start) / (end - start)) * 100)) : 0
+
+  async function respond(decision: 'accept' | 'decline') {
+    if (responding || !lease) return
+    if (!window.confirm(decision === 'accept' ? 'Accept this lease agreement?' : 'Decline this lease agreement? The unit reservation may be released.')) return
+    setResponding(true); setLeaseError('')
+    try { await respondTenantLease(lease.id, decision); await refresh() }
+    catch (err) { setLeaseError(err instanceof Error ? err.message : 'Could not respond to the lease.') }
+    finally { setResponding(false) }
+  }
 
   async function sendRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -267,6 +290,13 @@ function TenantLease({ snapshot }: { snapshot: TenantPortalSnapshot }) {
       <div className="tenant-readonly-strip"><span>Lease reference</span><strong>{lease.id.slice(0, 8).toUpperCase()}</strong></div>
     </Card>
 
+    {awaitingAcceptance && <Card>
+      <div className="tenant-card-heading"><Icon name="history_edu"/><h2>Review your lease</h2></div>
+      <p className="tenant-muted">Review the terms below before accepting or declining this lease.</p>
+      {leaseError && <p role="alert" className="tenant-error">{leaseError}</p>}
+      <button type="button" disabled={responding} className="tenant-primary-button" onClick={() => void respond('accept')}>{responding ? 'Saving…' : 'Accept lease'}</button>
+      <button type="button" disabled={responding} className="tenant-outline-button" onClick={() => void respond('decline')}>Decline lease</button>
+    </Card>}
     <Card>
       <div className="tenant-card-heading"><Icon name="location_city" /><h2>Premises information</h2></div>
       <div className="tenant-two-up tenant-lease-grid">
@@ -327,7 +357,7 @@ function TenantLease({ snapshot }: { snapshot: TenantPortalSnapshot }) {
 }
 
 
-export default function TenantPortal() {
+export default function TenantPortal({ session, onPasswordChange, onSignOut }: { session: TenantSession; onPasswordChange: () => void; onSignOut: () => void }) {
   const [snapshot, setSnapshot] = useState<TenantPortalSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -352,10 +382,10 @@ export default function TenantPortal() {
   if (loading) return <div className="tenant-loading"><div className="spinner" /><p>Loading your home…</p></div>
 
   if (error || !snapshot) return <div className="tenant-loading tenant-no-account">
-    <Icon name="home" /><h1>{error ? 'Unable to load tenant portal' : 'No tenant profile linked'}</h1>
-    <p>{error || 'Your account has not yet been linked to a tenant record. Contact your property manager.'}</p>
+    <Icon name="home" /><h1>{error ? 'Unable to load tenant portal' : 'No tenant account available'}</h1>
+    <p>{error || 'Your account is not available. Contact your property manager.'}</p>
     {error && <button type="button" className="tenant-primary-button" onClick={() => void refresh()}>Try again</button>}
-    <button type="button" className="tenant-outline-button" onClick={() => void supabase.auth.signOut()}>Sign out</button>
+    <button type="button" className="tenant-outline-button" onClick={onSignOut}>Sign out</button>
   </div>
 
   return <div className="tenant-portal">
@@ -370,8 +400,8 @@ export default function TenantPortal() {
     <main className="tenant-content" key={location.pathname}>
       <Routes>
         <Route index element={<TenantHome snapshot={snapshot} />} />
-        <Route path="lease" element={<TenantLease snapshot={snapshot} />} />
-        <Route path="profile" element={<TenantProfile snapshot={snapshot} />} />
+        <Route path="lease" element={<TenantLease snapshot={snapshot} refresh={refresh} />} />
+        <Route path="profile" element={<TenantProfile snapshot={snapshot} session={session} onPasswordChange={onPasswordChange} onSignOut={onSignOut} />} />
         <Route path="invoices" element={<TenantInvoiceList outstandingBalance={snapshot.outstanding_balance} />} />
         <Route path="invoices/:invoiceId" element={<TenantInvoiceDetails />} />
         <Route path="*" element={<Navigate to="/tenant" replace />} />
@@ -390,3 +420,4 @@ export default function TenantPortal() {
     </nav>
   </div>
 }
+

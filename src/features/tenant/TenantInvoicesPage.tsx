@@ -6,7 +6,6 @@ import {
   type TenantInvoice,
   type TenantInvoiceCharge,
 } from './data/tenantInvoiceRepository'
-import TenantMpesaCheckout from './TenantMpesaCheckout'
 import './tenant-invoices.css'
 
 function Icon({ name }: { name: string }) {
@@ -66,7 +65,6 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
   const [month, setMonth] = useState('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [paymentOpen, setPaymentOpen] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
@@ -92,9 +90,7 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
   ), [invoices, status, month])
   // Keep the account balance fresh after successful allocation. The parent
   // portal snapshot is only loaded on initial navigation.
-  const currentBalance = !loading && !error
-    ? invoices.reduce((total, inv) => total + Number(inv.outstanding_amount || 0), 0)
-    : outstandingBalance
+  const currentBalance = outstandingBalance
 
   return <div className="ti-page">
     <div className="ti-intro">
@@ -110,11 +106,10 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
         ? 'A recorded account balance is not available yet.'
         : 'Your recorded unpaid account balance'}</p>
       <button className="ti-button ti-button-dark" type="button"
-        disabled={currentBalance == null || currentBalance < 1}
-        onClick={() => setPaymentOpen(true)}>
-        <span className="ti-mpesa-mark">M</span> Pay with M-Pesa <Icon name="arrow_forward" />
+        disabled>
+        <span className="ti-mpesa-mark">M</span> M-Pesa checkout coming soon
       </button>
-      <small>Sandbox M-Pesa checkout is for testing only. Previous balances shown on invoices are historical references, not extra charges.</small>
+      <small>M-Pesa checkout is not yet connected to managed tenant sessions. Previous balances are historical references, not extra charges.</small>
     </section>
 
     <div className="ti-history-header">
@@ -169,8 +164,6 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
         </Link>)}
       </div>
     }
-    {paymentOpen && <TenantMpesaCheckout close={() => setPaymentOpen(false)}
-      onConfirmed={() => setRefreshKey(key => key + 1)} />}
   </div>
 }
 
@@ -188,7 +181,8 @@ function ChargeRow({ charge }: { charge: TenantInvoiceCharge }) {
       onClick={() => setOpen(old => !old)} className="ti-charge-head">
       <span className="ti-icon-bubble"><Icon name={icon} /></span>
       <span className="ti-charge-name">
-        <strong>{label}</strong><small>{charge.details.length ? 'View meter calculation' : charge.charge_type.replaceAll('_', ' ')}</small>
+        <strong>{label}</strong>
+      {charge.quantity != null && charge.unit_rate != null && <small>{charge.quantity} × {money(charge.unit_rate)}</small>}<small>{charge.details.length ? 'View meter calculation' : charge.charge_type.replaceAll('_', ' ')}</small>
       </span>
       <span className="ti-charge-amount">{money(charge.amount)}</span>
       {charge.details.length > 0 && <Icon name={open ? 'expand_less' : 'expand_more'} />}
@@ -218,7 +212,6 @@ export function TenantInvoiceDetails() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
-  const [paymentOpen, setPaymentOpen] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -319,12 +312,10 @@ export function TenantInvoiceDetails() {
     <section className="ti-pay-footer">
       <div><span>Remaining due</span><strong>{money(remaining)}</strong></div>
       {remaining > 0
-        ? <button type="button" className="ti-button ti-button-dark" onClick={() => setPaymentOpen(true)}>
-          <span className="ti-mpesa-mark">M</span> Pay with M-Pesa</button>
+        ? <button type="button" className="ti-button ti-button-dark" disabled>
+          <span className="ti-mpesa-mark">M</span> M-Pesa checkout coming soon</button>
         : <span className="ti-paid-note"><Icon name="check_circle" /> Paid</span>}
     </section>
-    {paymentOpen && <TenantMpesaCheckout close={() => setPaymentOpen(false)}
-      invoiceId={invoiceId} suggestedAmount={remaining}
-      onConfirmed={() => setRefreshKey(key => key + 1)} />}
   </div>
 }
+

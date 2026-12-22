@@ -1,16 +1,17 @@
-import { supabase } from '../../../lib/supabase'
+import { tenantRequest } from '../../../lib/tenantSession'
 
 export type TenantPortalSnapshot = {
   tenant: {
     id: string
     full_name: string
-    email: string
+    email: string | null
     phone: string
     identification_type: string
     masked_identification_number: string | null
     date_of_birth: string | null
     status: string
   }
+  organization: { id: string; name: string; slug: string }
   lease: {
     id: string
     status: string
@@ -51,42 +52,22 @@ export type TenantMoveOutRequest = {
 }
 
 export async function fetchTenantPortal(): Promise<TenantPortalSnapshot | null> {
-  const { data, error } = await supabase.rpc('get_my_tenant_portal')
-  if (error) {
-    console.error('[TenantPortal] Failed to fetch tenant account', error)
-    throw error
-  }
-  return (data ?? null) as TenantPortalSnapshot | null
+  return (await tenantRequest<{ portal: TenantPortalSnapshot }>('portal')).portal
 }
 
-export async function fetchTenantMoveOutRequests(
-  leaseId: string,
-): Promise<TenantMoveOutRequest[]> {
-  const { data, error } = await supabase
-    .from('move_out_requests')
-    .select('id, lease_id, proposed_move_out_date, status, reason, decision_reason, submitted_at, reviewed_at')
-    .eq('lease_id', leaseId)
-    .order('submitted_at', { ascending: false })
-  if (error) {
-    console.error('[TenantPortal] Failed to fetch move-out requests', error)
-    throw error
-  }
-  return (data ?? []) as TenantMoveOutRequest[]
+export async function fetchTenantMoveOutRequests(leaseId: string): Promise<TenantMoveOutRequest[]> {
+  return (await tenantRequest<{ requests: TenantMoveOutRequest[] }>('move_out_requests', { lease_id: leaseId })).requests
 }
 
-export async function submitTenantMoveOutRequest(
-  leaseId: string,
-  proposedDate: string,
-  reason: string,
-): Promise<string> {
-  const { data, error } = await supabase.rpc('submit_move_out_request', {
-    p_lease_id: leaseId,
-    p_proposed_move_out_date: proposedDate,
-    p_reason: reason.trim() || null,
+export async function submitTenantMoveOutRequest(leaseId: string, proposedDate: string, reason: string): Promise<string> {
+  const result = await tenantRequest<{ request: { request_id: string } }>('submit_move_out', {
+    lease_id: leaseId, proposed_date: proposedDate, reason: reason.trim() || null,
   })
-  if (error) {
-    console.error('[TenantPortal] Move-out request failed', error)
-    throw error
-  }
-  return String(data)
+  return result.request.request_id
+}
+
+export async function respondTenantLease(leaseId: string, decision: 'accept' | 'decline') {
+  return (await tenantRequest<{ lease: { lease_id: string; status: string } }>('respond_lease', {
+    lease_id: leaseId, decision,
+  })).lease
 }

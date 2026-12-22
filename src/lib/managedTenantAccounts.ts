@@ -7,6 +7,7 @@ export type ManagedTenantAccount = {
   username: string | null
   is_active: boolean | null
   must_change_password: boolean | null
+  login_locked?: boolean
 }
 
 export type CredentialReceipt = {

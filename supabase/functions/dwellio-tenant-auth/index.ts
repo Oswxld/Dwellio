@@ -1,4 +1,5 @@
 import { createTenantHandler, RequestError } from "./handler.ts";
+import { createPepperedPasswordOps } from "./crypto.ts";
 
 const supabaseUrl=Deno.env.get("SUPABASE_URL")?.replace(/\/$/,"");
 const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -16,6 +17,8 @@ const safeErrors:Record<string,{status:number;message:string}>={
   "23514":{status:400,message:"Details violate a record constraint"},
   "22P02":{status:400,message:"Invalid request details"},
   "22003":{status:400,message:"Invalid numeric amount"},
+  "22007":{status:400,message:"Invalid date"},
+  "22008":{status:400,message:"Invalid date"},
 };
 async function rpc(name: string,payload: Record<string,unknown>):Promise<unknown>{
   const response=await fetch(supabaseUrl+"/rest/v1/rpc/dwellio_v2_"+name,{
@@ -45,5 +48,6 @@ async function getLandlordId(jwt:string):Promise<string>{
   if(typeof user?.id!=="string") throw new RequestError(401,"Landlord authentication required");
   return user.id;
 }
-Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins}));
+const passwords=await createPepperedPasswordOps(Deno.env.get("DWELLIO_PASSWORD_PEPPER")??"");
+Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins,passwords}));
 

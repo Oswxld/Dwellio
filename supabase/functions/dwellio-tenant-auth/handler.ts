@@ -107,7 +107,7 @@ export function createTenantHandler(deps: TenantDependencies) {
         const hash=typeof credential?.password_hash==="string"?credential.password_hash:null;
         // Unknown accounts and bad passwords receive the same expensive verification and error.
         const valid=await passwords.verify(body.password,hash);
-        if(!valid || credential===null || hash===null) throw new RequestError(401,"Invalid organisation code, username or password");
+        if(!valid || credential===null || hash===null) throw new RequestError(401,"Invalid organization code, username or password. Contact your manager if access is locked.");
         const token=issueToken();
         const session=safeSession(await deps.rpc("issue_session",{
           p_tenant_id:credential.tenant_id,p_organization_id:credential.organization_id,
@@ -154,7 +154,7 @@ export function createTenantHandler(deps: TenantDependencies) {
         const result=asRecord(await deps.rpc("admin_credentials",args));
         // Do not relay raw RPC responses; credentials or hashes are never exposed.
         const account={tenant_id:result.tenant_id,organization_id:result.organization_id,managed_auth_enabled:result.managed_auth_enabled,
-          username:result.username,is_active:result.is_active,must_change_password:result.must_change_password};
+          username:result.username,is_active:result.is_active,must_change_password:result.must_change_password,login_locked:result.login_locked};
         return respond(200,{account,...(temporary?{temporary_password:temporary}:{})});
       }
       // Managed token format differs from JWTs; a landlord token cannot authorize a tenant route.
@@ -169,7 +169,7 @@ export function createTenantHandler(deps: TenantDependencies) {
       }
       if(action==="change_password") {
         if(!isLoginPassword(body.current_password)||!isNewPassword(body.new_password)||body.current_password===body.new_password)
-          throw new RequestError(400,"Choose a different password with at least 12 characters (maximum 512 UTF-8 bytes)");
+          throw new RequestError(400,"Choose a different password or PIN of at least 4 characters; avoid common PINs (maximum 512 UTF-8 bytes)");
         const check=admitted(await deps.rpc("begin_password_change",{p_token_hash:digest}));
         const stored=typeof check.password_hash==="string"?check.password_hash:null;
         if(!await passwords.verify(body.current_password,stored)||stored===null) throw new RequestError(401,"Invalid current password");
@@ -183,6 +183,17 @@ export function createTenantHandler(deps: TenantDependencies) {
         if(body.decision!=="accept"&&body.decision!=="decline") throw new RequestError(400,"Invalid lease decision");
         return respond(200,{lease:await deps.rpc("tenant_respond_lease",{
           p_token_hash:digest,p_lease_id:requiredId(body.lease_id),p_decision:body.decision
+        })});
+      }
+      if(action==="move_out_requests") return respond(200,{requests:await deps.rpc("tenant_move_out_requests",{
+        p_token_hash:digest,p_lease_id:requiredId(body.lease_id)
+      })});
+      if(action==="submit_move_out") {
+        if(typeof body.proposed_date!=="string" || !/^\d{4}-\d{2}-\d{2}$/.test(body.proposed_date) ||
+          (body.reason!==undefined && body.reason!==null && (typeof body.reason!=="string" || body.reason.length>1000)))
+          throw new RequestError(400,"Invalid move-out details");
+        return respond(200,{request:await deps.rpc("tenant_submit_move_out",{
+          p_token_hash:digest,p_lease_id:requiredId(body.lease_id),p_proposed_move_out_date:body.proposed_date,p_reason:body.reason??null
         })});
       }
       if(action==="portal") return respond(200,{portal:await deps.rpc("tenant_portal",{p_token_hash:digest})});
