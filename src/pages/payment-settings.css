@@ -1,0 +1,18 @@
+.payment-setting-page{padding:30px clamp(16px,4vw,44px);max-width:850px;display:grid;gap:18px;color:#10211c}
+.payment-setting-page header{display:grid;gap:8px}
+.payment-setting-page h1{font-size:29px;font-weight:800;letter-spacing:-.7px}
+.payment-setting-page h2{font-size:17px;font-weight:750;margin-top:5px}
+.payment-setting-page p{font-size:13px;line-height:1.6;color:#61766a}
+.payment-setting-card{border:1px solid #e0ebe3;border-radius:18px;padding:24px;display:grid;gap:18px;background:white;box-shadow:0 9px 30px #10211c0d}
+.payment-setting-card label{display:grid;gap:7px;font-size:13px;font-weight:700}
+.payment-setting-card input:not([type=checkbox]),.payment-setting-card select{width:100%;padding:12px;border:1px solid #d4e7db;border-radius:9px;background:#fbfdfb;min-height:43px;font:inherit}
+.payment-destination-status{padding:14px;border:1px solid #c7e5d1;background:#ebf8ef;border-radius:12px;display:grid;gap:6px;font-size:13px}
+.payment-destination-status.pending{background:#fff6df;border-color:#e8d7ac}
+.payment-reuse{display:grid;gap:12px;border-bottom:1px solid #e2ebe5;padding-bottom:16px}
+.payment-refresh,.payment-ops-link{font-size:13px;font-weight:750;color:#1d6958;justify-self:start;padding:8px 12px;background:#eef8f1;border:1px solid #d4e8db;border-radius:8px;text-decoration:none}
+.payment-note{font-size:12px!important}
+.payment-ops-page{margin:0 auto}
+.payment-setting-card dl{display:grid;grid-template-columns:minmax(95px,1fr) 2fr;gap:8px;font-size:13px}
+.payment-setting-card dt{color:#718078}.payment-setting-card dd{font-weight:700;overflow-wrap:anywhere}
+.payment-setting-card .payment-check{display:flex;align-items:center;gap:10px}
+.payment-setting-card .payment-check input{width:18px;height:18px;flex:none}

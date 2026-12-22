@@ -25,6 +25,7 @@ import DwellioShell
 import ManagedTenantGate from './features/tenant/ManagedTenantGate'
 
 import AuthPage from './pages/AuthPage'
+import PaymentOperationsPage from './pages/PaymentOperationsPage'
 import OnboardingPage from './pages/OnboardingPage'
 import TenantOnboardingPage
   from './pages/TenantOnboardingPage'
@@ -184,6 +185,10 @@ function LandlordApp() {
   ) {
     return <AuthPage />
   }
+
+  // Operator access is independently checked by the server; no landlord
+  // organisation membership is required for Meridian payment operations.
+  if (window.location.pathname === '/ops/payment-destinations') return <PaymentOperationsPage />
 
   if (
     !hasOrganization ||

@@ -1,0 +1,90 @@
+import { ChannelClient, identifier, object, type Target, type Channel } from "../_shared/palpluss_channels.ts";
+type Json=Record<string,unknown>;
+export class HttpError extends Error {constructor(public status:number,message:string){super(message)}}
+type Dependencies={
+ rpc:(name:string,body:Json)=>Promise<unknown>;
+ authenticate:(jwt:string)=>Promise<string>;
+ origins:ReadonlySet<string>;
+ provider?:Pick<ChannelClient,"create"|"get">;
+};
+const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
+const field=(x:unknown,max:number)=>{if(typeof x!=="string"||x.trim().length<1||x.trim().length>max)throw new HttpError(400,"Invalid details");return x.trim()};
+async function body(req:Request):Promise<Json>{
+ if(!req.headers.get("content-type")?.startsWith("application/json"))throw new HttpError(415,"Expected JSON");
+ const reader=req.body?.getReader();if(!reader)throw new HttpError(400,"Missing request");
+ const decoder=new TextDecoder();let size=0,text="";
+ try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.length;if(size>8192){await reader.cancel();throw new HttpError(413,"Request too large")}text+=decoder.decode(next.value,{stream:true})}
+  text+=decoder.decode();return object(JSON.parse(text));
+ }catch(e){if(e instanceof HttpError)throw e;throw new HttpError(400,"Invalid JSON")}finally{reader.releaseLock()}
+}
+export function createPaymentSettingsHandler(deps:Dependencies){
+ return async(req:Request):Promise<Response>=>{
+  const origin=req.headers.get("origin");const headers=new Headers({"Content-Type":"application/json","Cache-Control":"no-store",Vary:"Origin"});
+  const reply=(status:number,value:unknown)=>new Response(JSON.stringify(value),{status,headers});
+  if(origin&&!deps.origins.has(origin))return reply(403,{error:"Origin not allowed"});
+  if(origin){headers.set("Access-Control-Allow-Origin",origin);headers.set("Access-Control-Allow-Headers","authorization,apikey,content-type,x-client-info");headers.set("Access-Control-Allow-Methods","POST,OPTIONS")}
+  if(req.method==="OPTIONS")return new Response(null,{status:204,headers});
+  if(req.method!=="POST")return reply(405,{error:"Method not allowed"});
+  try{
+   const auth=req.headers.get("authorization");
+   if(!auth||auth.length>4096||!/^Bearer [^\s,]+$/i.test(auth))throw new HttpError(401,"Landlord or operator login required");
+   const actor=requiredId(await deps.authenticate(auth.slice(7)));
+   const b=await body(req);
+   const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider});
+   if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
+   if(b.action==="submit"){
+    const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
+    const shortcode=field(b.shortcode,10);if(!/^[0-9]{5,10}$/.test(shortcode))throw new HttpError(400,"Enter a valid shortcode");
+    return reply(200,{route:await call("submit_payment_destination",{p_property_id:requiredId(b.property_id),p_type:type,p_shortcode:shortcode,
+      p_account:type==="PAYBILL"?field(b.account_number,64):null,p_merchant_name:field(b.merchant_name,120)})});
+   }
+   if(b.action==="assign")return reply(200,{route:await call("assign_payment_destination",{p_property_id:requiredId(b.property_id),p_source_id:requiredId(b.source_id)})});
+   if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
+   if(b.action==="queue")return reply(200,{routes:await call("payment_ops_queue")});
+   const routeId=requiredId(b.route_id);
+   if(b.action==="reject")return reply(200,{route:await call("reject_payment_destination",{p_route_id:routeId})});
+   if(!["approve","reconcile"].includes(String(b.action)))throw new HttpError(400,"Unsupported action");
+   // Disabled unless explicitly configured for live registration. Does not
+   // affect landlord submission or grant permission to send STK prompts.
+   if(!deps.provider)throw new HttpError(503,"PalPluss channel registration is disabled");
+   const provider=deps.provider;
+   const persist=async(channel:Channel)=>call("channel_registration_outcome",{p_route_id:routeId,p_state:"registered",
+    p_channel_id:channel.id,p_provider_id:channel.tenantId,p_type:channel.type,p_shortcode:channel.shortcode,p_account:channel.accountNumber});
+   let target:Target,channel:Channel;
+   if(b.action==="approve"){
+    if(b.ownership_verified!==true)throw new HttpError(400,"Confirm independent ownership verification");
+    const claimed=object(await call("begin_channel_registration",{p_route_id:routeId,p_evidence:field(b.verification_reference,200)}));
+    target=claimed as Target;
+    try{
+     if(claimed.reuse_channel_id)channel=await provider.get(requiredId(claimed.reuse_channel_id),target,requiredId(claimed.reuse_account_id),false);
+     else{
+      const created=await provider.create(target);
+      if("approvalId" in created){
+       await call("channel_registration_outcome",{p_route_id:routeId,p_state:"provider_pending",p_approval_id:created.approvalId});
+       return reply(200,{status:"provider_pending"});
+      }
+      channel=await provider.get(created.channelId,target);
+     }
+    }catch{
+     await call("channel_registration_outcome",{p_route_id:routeId,p_state:"needs_review"});
+     return reply(200,{status:"needs_review"});
+    }
+   }else{
+    const snapshot=object(await call("channel_review_snapshot",{p_route_id:routeId}));
+    target=snapshot as Target;
+    const stored=snapshot.provider_channel_id;
+    const id=stored?requiredId(stored):requiredId(b.channel_id);
+    // Recovery must match exact deterministic name, unless channel was
+    // previously independently verified and persisted (including reuse).
+    channel=await provider.get(id,target,stored?requiredId(snapshot.provider_account_id):undefined,!stored);
+   }
+   // Persist first; if activation is blocked by an unresolved STK, operations
+   // can safely re-verify the same registered channel later without a POST.
+   await persist(channel);
+   try{await call("activate_registered_channel",{p_route_id:routeId});return reply(200,{status:"approved"})}
+   catch(e){if(e instanceof HttpError&&e.status===409)return reply(200,{status:"registered"});throw e}
+  }catch(e){if(e instanceof HttpError)return reply(e.status,{error:e.message});
+   console.error("Dwellio payment settings request requires review");return reply(503,{error:"Unable to verify request. Refresh the current status before retrying."})}
+ };
+}
