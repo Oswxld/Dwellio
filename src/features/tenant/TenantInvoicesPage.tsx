@@ -105,11 +105,10 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
       <p>{currentBalance == null
         ? 'A recorded account balance is not available yet.'
         : 'Your recorded unpaid account balance'}</p>
-      <button className="ti-button ti-button-dark" type="button"
-        disabled>
-        <span className="ti-mpesa-mark">M</span> M-Pesa checkout coming soon
-      </button>
-      <small>M-Pesa checkout is not yet connected to managed tenant sessions. Previous balances are historical references, not extra charges.</small>
+      <Link className="ti-button ti-button-dark" to="/tenant/payments">
+        <span className="ti-mpesa-mark">M</span> Pay with M-Pesa
+      </Link>
+      <small>Payments clear your oldest outstanding invoices at the selected property first. Previous balances are historical references, not extra charges.</small>
     </section>
 
     <div className="ti-history-header">
@@ -312,8 +311,8 @@ export function TenantInvoiceDetails() {
     <section className="ti-pay-footer">
       <div><span>Remaining due</span><strong>{money(remaining)}</strong></div>
       {remaining > 0
-        ? <button type="button" className="ti-button ti-button-dark" disabled>
-          <span className="ti-mpesa-mark">M</span> M-Pesa checkout coming soon</button>
+        ? <Link to="/tenant/payments" className="ti-button ti-button-dark">
+          <span className="ti-mpesa-mark">M</span> Pay outstanding balance</Link>
         : <span className="ti-paid-note"><Icon name="check_circle" /> Paid</span>}
     </section>
   </div>

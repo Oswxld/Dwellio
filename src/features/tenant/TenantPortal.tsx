@@ -10,6 +10,7 @@ import {
   type TenantPortalSnapshot,
 } from './data/tenantPortalRepository'
 import { TenantInvoiceDetails, TenantInvoiceList } from './TenantInvoicesPage'
+import TenantRentCheckout from './TenantRentCheckout'
 import '../../styles/tenant-portal.css'
 
 function Icon({ name, className = '' }: { name: string; className?: string }) {
@@ -63,7 +64,6 @@ function ScreenTitle({ title, subtitle }: { title: string; subtitle: string }) {
 }
 
 function TenantHome({ snapshot }: { snapshot: TenantPortalSnapshot }) {
-  const [paymentHelp, setPaymentHelp] = useState(false)
   const firstName = snapshot.tenant.full_name.split(' ')[0] || 'there'
   const lease = snapshot.lease
   return <>
@@ -99,9 +99,9 @@ function TenantHome({ snapshot }: { snapshot: TenantPortalSnapshot }) {
             ? 'Your current unpaid invoice balance'
             : 'No outstanding amount recorded'}
       </p>
-      <button className="tenant-primary-button" type="button" onClick={() => setPaymentHelp(true)}>
+      <Link className="tenant-primary-button" to="/tenant/payments">
         <span className="tenant-mpesa-brand">M</span> Pay with M-Pesa <Icon name="arrow_forward" />
-      </button>
+      </Link>
     </Card>
 
     <div className="tenant-section-heading">
@@ -138,15 +138,7 @@ function TenantHome({ snapshot }: { snapshot: TenantPortalSnapshot }) {
       ))}
     </div>
 
-    {paymentHelp && <div className="tenant-overlay" role="presentation" onClick={() => setPaymentHelp(false)}>
-      <div className="tenant-dialog" role="dialog" aria-modal="true" aria-label="M-Pesa payment information" onClick={event => event.stopPropagation()}>
-        <div className="tenant-dialog-header"><h2>M-Pesa payments</h2><button type="button" onClick={() => setPaymentHelp(false)} aria-label="Close"><Icon name="close" /></button></div>
-        <div className="tenant-square-icon"><Icon name="smartphone" /></div>
-        <p>STK Push integration is coming in the next development step. No payment has been initiated.</p>
-        <p className="tenant-muted">When available, Safaricom will send the PIN prompt to your phone. You'll never enter your M-Pesa PIN on Dwellio.</p>
-        <button className="tenant-primary-button" onClick={() => setPaymentHelp(false)} type="button">Got it</button>
-      </div>
-    </div>}
+
   </>
 }
 
@@ -403,6 +395,7 @@ export default function TenantPortal({ session, onPasswordChange, onSignOut }: {
         <Route path="lease" element={<TenantLease snapshot={snapshot} refresh={refresh} />} />
         <Route path="profile" element={<TenantProfile snapshot={snapshot} session={session} onPasswordChange={onPasswordChange} onSignOut={onSignOut} />} />
         <Route path="invoices" element={<TenantInvoiceList outstandingBalance={snapshot.outstanding_balance} />} />
+        <Route path="payments" element={<TenantRentCheckout initialPhone={snapshot.tenant.phone} onPaymentRecorded={refresh} />} />
         <Route path="invoices/:invoiceId" element={<TenantInvoiceDetails />} />
         <Route path="*" element={<Navigate to="/tenant" replace />} />
       </Routes>

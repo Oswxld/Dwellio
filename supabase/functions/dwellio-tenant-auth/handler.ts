@@ -1,5 +1,6 @@
 import { hashPassword, isLoginPassword, isNewPassword, issueToken, makeTemporaryPassword, tokenDigest, verifyPassword } from "./crypto.ts";
 
+import { normalizeKenyanPhone, type Mode } from "../_shared/palpluss.ts";
 type Json = Record<string, unknown>;
 export class RequestError extends Error {
   constructor(public status: number, message: string, public retryAfter?: number) { super(message); }
@@ -8,6 +9,8 @@ export interface TenantDependencies {
   rpc(name: string, payload: Json): Promise<unknown>;
   getLandlordId(jwt: string): Promise<string>;
   allowedOrigins: ReadonlySet<string>;
+  // Server configuration selects the payment mode, never JSON/body values.
+  checkout?: { mode:Mode; enabled:boolean; dispatch:(attemptId:string)=>Promise<unknown> };
   // Injectable only in tests; production uses the fixed Argon2id implementation.
   passwords?: { hash(password: string): Promise<string>; verify(password: string, stored: string | null): Promise<boolean> };
 }
@@ -194,6 +197,48 @@ export function createTenantHandler(deps: TenantDependencies) {
           throw new RequestError(400,"Invalid move-out details");
         return respond(200,{request:await deps.rpc("tenant_submit_move_out",{
           p_token_hash:digest,p_lease_id:requiredId(body.lease_id),p_proposed_move_out_date:body.proposed_date,p_reason:body.reason??null
+        })});
+      }
+      if(action==="payment_summary") {
+        if(!deps.checkout) return respond(200,{enabled:false,mode:null,properties:[]});
+        const data=asRecord(await deps.rpc("palpluss_rent_summary",{p_token_hash:digest,p_mode:deps.checkout.mode}));
+        return respond(200,{enabled:deps.checkout.enabled,mode:deps.checkout.mode,properties:data.properties});
+      }
+      if(action==="payment_status") {
+        if(!deps.checkout) throw new RequestError(503,"M-Pesa checkout is not configured");
+        return respond(200,{attempt:await deps.rpc("palpluss_rent_status",{
+          p_token_hash:digest,p_attempt_id:requiredId(body.attempt_id),p_mode:deps.checkout.mode
+        })});
+      }
+      if(action==="payment_start") {
+        const checkout=deps.checkout;
+        if(!checkout?.enabled) throw new RequestError(503,"M-Pesa checkout is not available");
+        const property=requiredId(body.property_id),requestKey=requiredId(body.request_key);
+        if(typeof body.amount!=="number"||!Number.isInteger(body.amount)||body.amount<1||body.amount>150000||
+          typeof body.phone!=="string"||body.phone.length>24||!isLoginPassword(body.password))
+          throw new RequestError(400,"Enter a whole Kenyan shilling amount, M-Pesa phone and Dwellio password");
+        let phone:string;
+        try{phone=normalizeKenyanPhone(body.phone)}catch{throw new RequestError(400,"Invalid Kenyan M-Pesa phone number")}
+        const proof=admitted(await deps.rpc("begin_palpluss_payment",{p_token_hash:digest}));
+        const stored=typeof proof.password_hash==="string"?proof.password_hash:null;
+        if(!await passwords.verify(body.password,stored)||stored===null)throw new RequestError(403,"Incorrect Dwellio password or PIN");
+        const reservation=asRecord(await deps.rpc("reserve_palpluss_rent",{
+          p_token_hash:digest,p_credential_version:requiredId(proof.credential_version),p_property_id:property,
+          p_amount:body.amount,p_phone:phone,p_request_key:requestKey,p_mode:checkout.mode
+        }));
+        if(reservation.allowed===false)admitted(reservation);
+        const attemptId=requiredId(reservation.attempt_id);
+        // The claim inside dispatch is the ONLY sender. Replays of the same
+        // request key read existing status; they cannot produce a second prompt.
+        if(reservation.status==="reserved") {
+          try{await checkout.dispatch(attemptId)}catch{
+            // An ambiguous provider/DB outcome may have generated a prompt.
+            // Do not send another. Return its durable status when available.
+            console.error("Dwellio PalPluss dispatch: outcome could not be persisted");
+          }
+        }
+        return respond(200,{attempt:await deps.rpc("palpluss_rent_status",{
+          p_token_hash:digest,p_attempt_id:attemptId,p_mode:checkout.mode
         })});
       }
       if(action==="portal") return respond(200,{portal:await deps.rpc("tenant_portal",{p_token_hash:digest})});

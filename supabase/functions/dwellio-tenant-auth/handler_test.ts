@@ -10,12 +10,13 @@ const origin="https://tenant.example.test";
 const session={tenant_id:tenant,organization_id:org,username:"james",must_change_password:true,expires_at:"2027-01-01T12:00:00Z"};
 const password="Fixture correct horse battery 93!";
 const stored="TEST_ONLY_HASH";
-function fixture(){
+function fixture(checkoutMode:"test"|"live"|null=null,enabled=true){
   const calls:{name:string,payload:Record<string,unknown>}[]=[];
   const checks:(string|null)[]=[];
-  let deny=false,notKnown=false;
+  let deny=false,notKnown=false,dispatched=0;
   const deps:TenantDependencies={
     allowedOrigins:new Set([origin]),
+    ...(checkoutMode?{checkout:{mode:checkoutMode,enabled,dispatch:async (attemptId:string)=>{equal(attemptId,version);dispatched++;}}}:{}),
     passwords:{
       hash:async value=>{ok(value.length>=4);return "HASH_ONLY";},
       verify:async(value,hash)=>{checks.push(hash);return value===password&&hash===stored;}
@@ -40,11 +41,15 @@ function fixture(){
       if(name==="tenant_portal")return {tenant:{id:tenant}};
       if(name==="tenant_invoices")return [{id:tenant}];
       if(name==="tenant_invoice_detail")return {invoice:{id:tenant}};
+      if(name==="palpluss_rent_summary")return {properties:[{property_id:org,property_name:"Fixture",outstanding_amount:1000,route_ready:true}]};
+      if(name==="begin_palpluss_payment")return deny?{allowed:false,retry_after_seconds:900}:{allowed:true,password_hash:stored,credential_version:version};
+      if(name==="reserve_palpluss_rent")return {attempt_id:version,status:"reserved",created:true};
+      if(name==="palpluss_rent_status")return {attempt_id:version,property_id:org,status:"pending",amount:100,mode:checkoutMode,allocations:[]};
       if(name==="logout")return {ok:true};
       throw Error("Unexpected RPC");
     }
   };
-  return {handler:createTenantHandler(deps),calls,checks,setUnknown:(x:boolean)=>{notKnown=x;},setDenied:(x:boolean)=>{deny=x;}};
+  return {handler:createTenantHandler(deps),calls,checks,dispatched:()=>dispatched,setUnknown:(x:boolean)=>{notKnown=x;},setDenied:(x:boolean)=>{deny=x;}};
 }
 function req(body:Record<string,unknown>,bearer?:string,from=origin){
   return new Request("https://project.example.test/functions/v1/dwellio-tenant-auth",{method:"POST",headers:{
@@ -178,3 +183,34 @@ Deno.test("move-out endpoints forward only managed token digest and scoped input
   equal(submit.status,200);equal(f.calls[1],{name:"tenant_submit_move_out",payload:{p_token_hash:await tokenDigest(token),p_lease_id:version,p_proposed_move_out_date:"2027-01-01",p_reason:"Fixture"}});
 });
 
+
+const payment={action:"payment_start",property_id:org,amount:100,phone:"0712345678",password,request_key:version};
+Deno.test("checkout is disabled by default; no provider or database mutation",async()=>{
+  const f=fixture();const result=await f.handler(req({action:"payment_summary"},issueToken()));
+  equal(await result.json(),{enabled:false,mode:null,properties:[]});
+  equal((await f.handler(req(payment,issueToken()))).status,503);equal(f.calls.length,0);equal(f.dispatched(),0);
+});
+Deno.test("tenant checkout uses verified step-up, scoped property and server-selected test mode",async()=>{
+  const f=fixture("test"),token=issueToken();
+  const r=await f.handler(req({...payment,mode:"live",organization_id:"forged",tenant_id:"forged",invoice_id:"forged",channel_id:"forged"},token));equal(r.status,200);
+  equal(f.calls[0],{name:"begin_palpluss_payment",payload:{p_token_hash:await tokenDigest(token)}});
+  equal(f.calls[1],{name:"reserve_palpluss_rent",payload:{p_token_hash:await tokenDigest(token),p_credential_version:version,
+    p_property_id:org,p_amount:100,p_phone:"254712345678",p_request_key:version,p_mode:"test"}});
+  equal(f.dispatched(),1);equal(f.calls[2].name,"palpluss_rent_status");const b=await r.json();equal(b.attempt.status,"pending");ok(!JSON.stringify(b).includes(stored));
+});
+Deno.test("wrong password, blocked attempts, disabled dispatch, invalid phone or amount never send",async()=>{
+  const token=issueToken();const f=fixture("test");
+  equal((await f.handler(req({...payment,password:"wrong"},token))).status,403);equal(f.calls.length,1);
+  equal((await f.handler(req({...payment,phone:"123"},token))).status,400);
+  equal((await f.handler(req({...payment,amount:0.5},token))).status,400);equal(f.calls.length,1);equal(f.dispatched(),0);
+  f.setDenied(true);equal((await f.handler(req(payment,token))).status,429);equal(f.dispatched(),0);
+  const paused=fixture("test",false);equal((await paused.handler(req(payment,token))).status,503);equal(paused.calls.length,0);
+});
+Deno.test("tenant summary and status use only managed token and configured mode; no provider query",async()=>{
+  const f=fixture("test"),token=issueToken();
+  const r=await f.handler(req({action:"payment_summary",mode:"live",tenant_id:"forged"},token));equal(r.status,200);
+  equal(f.calls[0],{name:"palpluss_rent_summary",payload:{p_token_hash:await tokenDigest(token),p_mode:"test"}});
+  const status=await f.handler(req({action:"payment_status",attempt_id:version,mode:"live"},token));equal(status.status,200);
+  equal(f.calls[1],{name:"palpluss_rent_status",payload:{p_token_hash:await tokenDigest(token),p_attempt_id:version,p_mode:"test"}});
+  equal(f.dispatched(),0);
+});

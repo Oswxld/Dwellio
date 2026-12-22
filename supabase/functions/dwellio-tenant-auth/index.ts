@@ -1,5 +1,7 @@
 import { createTenantHandler, RequestError } from "./handler.ts";
 import { createPepperedPasswordOps } from "./crypto.ts";
+import { PalPlussClient } from "../_shared/palpluss.ts";
+import { dispatchReservedAttempt } from "../_shared/palpluss_settlement.ts";
 
 const supabaseUrl=Deno.env.get("SUPABASE_URL")?.replace(/\/$/,"");
 const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -12,7 +14,7 @@ const safeErrors:Record<string,{status:number;message:string}>={
   PT401:{status:401,message:"Invalid credentials or expired session"},
   PT403:{status:403,message:"Access denied or password change required"},
   PT404:{status:404,message:"Record not found"},
-  PT409:{status:409,message:"Account, unit or lease is unavailable"},
+  PT409:{status:409,message:"Record or payment unavailable. Refresh your balance or contact management if a payment is still being verified."},
   "23505":{status:409,message:"Username, email or unit reservation already exists"},
   "23514":{status:400,message:"Details violate a record constraint"},
   "22P02":{status:400,message:"Invalid request details"},
@@ -49,5 +51,23 @@ async function getLandlordId(jwt:string):Promise<string>{
   return user.id;
 }
 const passwords=await createPepperedPasswordOps(Deno.env.get("DWELLIO_PASSWORD_PEPPER")??"");
-Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins,passwords}));
+// Never enable prompts merely because an API key exists. A live deployment
+// requires explicit settings, verified channels, and settlement enabled.
+const mode=Deno.env.get("PALPLUSS_CHECKOUT_MODE")??"disabled";
+let checkout: import("./handler.ts").TenantDependencies["checkout"];
+if(mode==="test"||mode==="live"){
+  const enabling=Deno.env.get("PALPLUSS_CHECKOUT_ENABLED")==="true";
+  const enabled=enabling && Deno.env.get("PALPLUSS_RECONCILIATION_ENABLED")==="true" &&
+    (mode==="test"||(Deno.env.get("PALPLUSS_LIVE_PROMPTS_ENABLED")==="true"&&Deno.env.get("PALPLUSS_LIVE_SETTLEMENT_ENABLED")==="true"));
+  let provider:PalPlussClient|null=null;
+  if(enabled){
+    provider=new PalPlussClient(Deno.env.get("PALPLUSS_API_KEY")??"",Deno.env.get("PALPLUSS_CALLBACK_URL")??"");
+    if(provider.mode!==mode)throw new Error("PalPluss checkout mode and key mismatch");
+  }
+  checkout={mode,enabled,dispatch:async attemptId=>{
+    if(!provider)throw new Error("PalPluss checkout disabled");
+    return dispatchReservedAttempt(rpc,provider,attemptId);
+  }};
+}
+Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins,passwords,checkout}));
 
