@@ -112,7 +112,7 @@ export class PalPlussClient {
       // explicitly confirmed a documented pre-initiation rejection. Never retry blindly.
       const definite=new Set(["NO_PAYMENT_CHANNELS","NO_DEFAULT_CHANNEL","CHANNEL_NOT_FOUND","INVALID_PHONE",
         "INSUFFICIENT_SERVICE_BALANCE","INVALID_API_KEY","STK_RATE_LIMITED","STK_TEMP_BANNED","TRANSACTION_HEALTH_BLOCKED"]);
-      throw new ProviderError(response.status,code,method==="POST"&&!definite.has(code));
+      throw new ProviderError(response.status,code,method==="POST"&&!(response.status>=400&&response.status<500&&definite.has(code)));
     }
     return payload;
   }
