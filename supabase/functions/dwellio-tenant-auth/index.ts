@@ -1,0 +1,45 @@
+import { createTenantHandler, RequestError } from "./handler.ts";
+
+const supabaseUrl=Deno.env.get("SUPABASE_URL")?.replace(/\/$/,"");
+const serviceKey=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const anonKey=Deno.env.get("SUPABASE_ANON_KEY");
+const configuredOrigins=(Deno.env.get("DWELLIO_ALLOWED_ORIGINS")??"").split(",").map(x=>x.trim()).filter(Boolean);
+if(!supabaseUrl||!serviceKey||!anonKey) throw new Error("Dwellio tenant auth requires standard server credentials");
+const allowedOrigins=new Set(configuredOrigins);
+const safeErrors:Record<string,{status:number;message:string}>={
+  PT400:{status:400,message:"Invalid request"},
+  PT401:{status:401,message:"Invalid credentials or expired session"},
+  PT403:{status:403,message:"Access denied or password change required"},
+  PT404:{status:404,message:"Record not found"},
+  PT409:{status:409,message:"Account already exists or unavailable"},
+  "23505":{status:409,message:"Username or account already exists"},
+};
+async function rpc(name: string,payload: Record<string,unknown>):Promise<unknown>{
+  const response=await fetch(supabaseUrl+"/rest/v1/rpc/dwellio_v2_"+name,{
+    method:"POST",headers:{"apikey":serviceKey!,"Authorization":"Bearer "+serviceKey!,"Content-Type":"application/json","Accept":"application/json"},
+    body:JSON.stringify(payload),signal:AbortSignal.timeout(10000)
+  });
+  if(!response.ok){
+    let code:string|undefined;
+    try{code=(await response.json())?.code;}catch{/* generic failure */}
+    const safe=code?safeErrors[code]:undefined;
+    if(safe) throw new RequestError(safe.status,safe.message);
+    throw new RequestError(503,"Authentication temporarily unavailable");
+  }
+  return await response.json();
+}
+async function getLandlordId(jwt:string):Promise<string>{
+  if(jwt.length<20 || jwt.split(".").length!==3) throw new RequestError(401,"Landlord authentication required");
+  // GET /auth/v1/user validates the supplied access token with Supabase Auth.
+  const response=await fetch(supabaseUrl+"/auth/v1/user",{
+    headers:{apikey:anonKey!,Authorization:"Bearer "+jwt},signal:AbortSignal.timeout(10000)
+  });
+  if(!response.ok) {
+    if(response.status===400||response.status===401||response.status===403) throw new RequestError(401,"Landlord authentication required");
+    throw new RequestError(503,"Authentication temporarily unavailable");
+  }
+  const user=await response.json();
+  if(typeof user?.id!=="string") throw new RequestError(401,"Landlord authentication required");
+  return user.id;
+}
+Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins}));

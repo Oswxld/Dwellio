@@ -1,0 +1,8 @@
+{
+  "name": "dwellio-tenant-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@noble/hashes": "2.4.0"
+  }
+}

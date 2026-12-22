@@ -1,0 +1,176 @@
+import { hashPassword, isLoginPassword, isNewPassword, issueToken, makeTemporaryPassword, tokenDigest, verifyPassword } from "./crypto.ts";
+
+type Json = Record<string, unknown>;
+export class RequestError extends Error {
+  constructor(public status: number, message: string, public retryAfter?: number) { super(message); }
+}
+export interface TenantDependencies {
+  rpc(name: string, payload: Json): Promise<unknown>;
+  getLandlordId(jwt: string): Promise<string>;
+  allowedOrigins: ReadonlySet<string>;
+  // Injectable only in tests; production uses the fixed Argon2id implementation.
+  passwords?: { hash(password: string): Promise<string>; verify(password: string, stored: string | null): Promise<boolean> };
+}
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const usernamePattern = /^[a-z0-9][a-z0-9._-]{2,63}$/;
+const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const adminActions = new Set(["admin_status","admin_provision","admin_reset","admin_suspend","admin_activate","admin_revoke_sessions"]);
+function asRecord(value: unknown): Json {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new RequestError(400,"Invalid request");
+  return value as Json;
+}
+function requiredId(value: unknown): string {
+  if (typeof value !== "string" || !uuid.test(value)) throw new RequestError(400,"Invalid identifier");
+  return value.toLowerCase();
+}
+function name(value: unknown, pattern: RegExp, limit: number): string {
+  if (typeof value !== "string" || value.length > limit) throw new RequestError(400,"Invalid login details");
+  const normalized=value.trim().toLowerCase();
+  if (!pattern.test(normalized)) throw new RequestError(400,"Invalid login details");
+  return normalized;
+}
+function bearer(req: Request): string {
+  const auth = req.headers.get("authorization");
+  if (!auth || auth.length>4096 || !/^Bearer [^\s,]+$/i.test(auth)) throw new RequestError(401,"Authentication required");
+  return auth.slice(7);
+}
+async function readJson(req: Request): Promise<Json> {
+  if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json"))
+    throw new RequestError(415,"Expected application/json");
+  const max=8192;
+  if (Number(req.headers.get("content-length") ?? 0)>max) throw new RequestError(413,"Request too large");
+  if (!req.body) throw new RequestError(400,"Missing request body");
+  const reader=req.body.getReader();
+  const decoder=new TextDecoder("utf-8",{fatal:true});
+  let size=0, result="";
+  try {
+    while(true) {
+      const next=await reader.read();
+      if(next.done) break;
+      size+=next.value.byteLength;
+      if(size>max) { await reader.cancel(); throw new RequestError(413,"Request too large"); }
+      result+=decoder.decode(next.value,{stream:true});
+    }
+    result+=decoder.decode();
+    return asRecord(JSON.parse(result));
+  } catch(e) {
+    if(e instanceof RequestError) throw e;
+    throw new RequestError(400,"Invalid JSON");
+  } finally { reader.releaseLock(); }
+}
+function safeSession(value: unknown) {
+  const s=asRecord(value);
+  if(typeof s.tenant_id!=="string" || typeof s.organization_id!=="string" || typeof s.username!=="string" ||
+    typeof s.expires_at!=="string" || typeof s.must_change_password!=="boolean")
+    throw new RequestError(503,"Authentication temporarily unavailable");
+  return {tenant_id:s.tenant_id,organization_id:s.organization_id,username:s.username,
+    must_change_password:s.must_change_password,expires_at:s.expires_at};
+}
+function admitted(value: unknown): Json {
+  const result=asRecord(value);
+  if(result.allowed!==true) {
+    const retry=typeof result.retry_after_seconds==="number" ? Math.min(900,Math.max(1,result.retry_after_seconds)) : 60;
+    throw new RequestError(429,"Too many attempts. Try again later.",retry);
+  }
+  return result;
+}
+export function createTenantHandler(deps: TenantDependencies) {
+  const passwords=deps.passwords??{hash:hashPassword,verify:verifyPassword};
+  return async (req: Request): Promise<Response> => {
+    const origin=req.headers.get("origin");
+    const allowed=origin===null||deps.allowedOrigins.has(origin);
+    const headers=new Headers({"Cache-Control":"no-store","Pragma":"no-cache","Vary":"Origin","X-Content-Type-Options":"nosniff"});
+    if(origin&&allowed) {
+      headers.set("Access-Control-Allow-Origin",origin);
+      headers.set("Access-Control-Allow-Headers","authorization, content-type, apikey, x-client-info");
+      headers.set("Access-Control-Allow-Methods","POST, OPTIONS");
+      headers.set("Access-Control-Max-Age","600");
+    }
+    function respond(status:number, data:unknown, retry?:number) {
+      const out=new Headers(headers);out.set("Content-Type","application/json; charset=utf-8");
+      if(retry) out.set("Retry-After",String(retry));
+      return new Response(JSON.stringify(data),{status,headers:out});
+    }
+    if(!allowed) return respond(403,{error:"Origin not allowed"});
+    if(req.method==="OPTIONS") return new Response(null,{status:204,headers});
+    if(req.method!=="POST") return respond(405,{error:"Method not allowed"});
+    try {
+      const body=await readJson(req);
+      const action=body.action;
+      if(typeof action!=="string") throw new RequestError(400,"Action required");
+      if(action==="login") {
+        const slug=name(body.organization_code,slugPattern,120);
+        const username=name(body.username,usernamePattern,64);
+        if(!isLoginPassword(body.password)) throw new RequestError(400,"Invalid login details");
+        const attempt=admitted(await deps.rpc("begin_login",{p_organization_slug:slug,p_username:username}));
+        const credential=attempt.credential===null?null:asRecord(attempt.credential);
+        const hash=typeof credential?.password_hash==="string"?credential.password_hash:null;
+        // Unknown accounts and bad passwords receive the same expensive verification and error.
+        const valid=await passwords.verify(body.password,hash);
+        if(!valid || credential===null || hash===null) throw new RequestError(401,"Invalid organisation code, username or password");
+        const token=issueToken();
+        const session=safeSession(await deps.rpc("issue_session",{
+          p_tenant_id:credential.tenant_id,p_organization_id:credential.organization_id,
+          p_credential_version:credential.credential_version,p_token_hash:await tokenDigest(token)
+        }));
+        return respond(200,{token,session});
+      }
+      if(adminActions.has(action)) {
+        // Never use actor_id from JSON. Verify the landlord's Supabase Auth token.
+        const actor=requiredId(await deps.getLandlordId(bearer(req)));
+        const tenant=requiredId(body.tenant_id);
+        const command=action.slice(6);
+        const args:Json={p_actor_id:actor,p_tenant_id:tenant,p_action:command};
+        let temporary:string|undefined;
+        if(command==="provision"||command==="reset") {
+          if(command==="provision") args.p_username=name(body.username,usernamePattern,64);
+          // Check membership before doing costly hashing; mutation also checks atomically.
+          await deps.rpc("admin_credentials",{p_actor_id:actor,p_tenant_id:tenant,p_action:"status"});
+          temporary=makeTemporaryPassword();
+          args.p_password_hash=await passwords.hash(temporary);
+        }
+        const result=asRecord(await deps.rpc("admin_credentials",args));
+        // Do not relay raw RPC responses; credentials or hashes are never exposed.
+        const account={tenant_id:result.tenant_id,organization_id:result.organization_id,managed_auth_enabled:result.managed_auth_enabled,
+          username:result.username,is_active:result.is_active,must_change_password:result.must_change_password};
+        return respond(200,{account,...(temporary?{temporary_password:temporary}:{})});
+      }
+      // Managed token format differs from JWTs; a landlord token cannot authorize a tenant route.
+      let digest:string;
+      try{digest=await tokenDigest(bearer(req));}catch{throw new RequestError(401,"Authentication required");}
+      if(action==="session") return respond(200,{session:safeSession(await deps.rpc("session",{p_token_hash:digest}))});
+      if(action==="logout") {await deps.rpc("logout",{p_token_hash:digest});return respond(200,{ok:true});}
+      if(action==="rotate") {
+        const token=issueToken();
+        const session=safeSession(await deps.rpc("rotate_session",{p_token_hash:digest,p_new_token_hash:await tokenDigest(token)}));
+        return respond(200,{token,session});
+      }
+      if(action==="change_password") {
+        if(!isLoginPassword(body.current_password)||!isNewPassword(body.new_password)||body.current_password===body.new_password)
+          throw new RequestError(400,"Choose a different password with at least 12 characters (maximum 512 UTF-8 bytes)");
+        const check=admitted(await deps.rpc("begin_password_change",{p_token_hash:digest}));
+        const stored=typeof check.password_hash==="string"?check.password_hash:null;
+        if(!await passwords.verify(body.current_password,stored)||stored===null) throw new RequestError(401,"Invalid current password");
+        const newHash=await passwords.hash(body.new_password);
+        const token=issueToken();
+        const session=safeSession(await deps.rpc("change_password",{p_token_hash:digest,p_credential_version:check.credential_version,
+          p_new_password_hash:newHash,p_new_token_hash:await tokenDigest(token)}));
+        return respond(200,{token,session});
+      }
+      if(action==="portal") return respond(200,{portal:await deps.rpc("tenant_portal",{p_token_hash:digest})});
+      if(action==="invoices") {
+        const limit=body.limit??50, offset=body.offset??0;
+        if(typeof limit!=="number"||!Number.isInteger(limit)||limit<1||limit>100||
+           typeof offset!=="number"||!Number.isInteger(offset)||offset<0||offset>10000) throw new RequestError(400,"Invalid pagination");
+        return respond(200,{invoices:await deps.rpc("tenant_invoices",{p_token_hash:digest,p_limit:limit,p_offset:offset})});
+      }
+      if(action==="invoice_detail") return respond(200,{detail:await deps.rpc("tenant_invoice_detail",{p_token_hash:digest,p_invoice_id:requiredId(body.invoice_id)})});
+      throw new RequestError(400,"Unsupported action");
+    } catch(error) {
+      if(error instanceof RequestError) return respond(error.status,{error:error.message},error.retryAfter);
+      // No passwords, session tokens, SQL results, headers or upstream details in logs or responses.
+      console.error("Dwellio tenant auth: unexpected failure");
+      return respond(503,{error:"Authentication temporarily unavailable"});
+    }
+  };
+}
