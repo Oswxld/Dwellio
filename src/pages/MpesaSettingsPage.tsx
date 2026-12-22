@@ -1,6 +1,7 @@
 import { useCallback,useEffect,useState,type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { destination,paymentSettings,type PropertyRoutes } from '../lib/paymentSettings'
+import UsageBillingPanel from './UsageBillingPanel'
 import './payment-settings.css'
 export default function MpesaSettingsPage({organizationId}:{organizationId:string}){
  const [properties,setProperties]=useState<PropertyRoutes[]>([]),[propertyId,setPropertyId]=useState('')
@@ -52,6 +53,7 @@ export default function MpesaSettingsPage({organizationId}:{organizationId:strin
    {!pending&&selected?.routes.some(r=>r.registration_state==='rejected')&&<p>Previous request rejected. Contact management if you need help.</p>}
   </article>}
   <button className="payment-refresh" type="button" disabled={loading||busy} onClick={()=>void refresh().catch(e=>setError(e.message))}>Refresh status</button>
-  <p className="payment-note">Transaction charges are separate from the Dwellio subscription. A usage billing statement will be available after the billing module is configured.</p>
+  <UsageBillingPanel key={organizationId} organizationId={organizationId}/>
  </section>
 }
+

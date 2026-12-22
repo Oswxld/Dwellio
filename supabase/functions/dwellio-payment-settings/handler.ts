@@ -8,6 +8,7 @@ type Dependencies={
  origins:ReadonlySet<string>;
  provider?:Pick<ChannelClient,"create"|"get">;
  usage?:Pick<UsageHistoryClient,"page">;
+ billingEnabled?:boolean;
 };
 const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
 const field=(x:unknown,max:number)=>{if(typeof x!=="string"||x.trim().length<1||x.trim().length>max)throw new HttpError(400,"Invalid details");return x.trim()};
@@ -33,7 +34,7 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    const actor=requiredId(await deps.authenticate(auth.slice(7)));
    const b=await body(req);
    const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
-   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled});
    if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
    if(b.action==="submit"){
     const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
@@ -46,7 +47,39 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
    }
+   if(b.action==="usage_account")return reply(200,{account:await call("usage_account",{p_org:requiredId(b.organization_id)})});
+   if(b.action==="usage_statement_detail"){
+    const offset=b.offset??0;
+    if(typeof offset!=="number"||!Number.isInteger(offset)||offset<0||offset>1000000)throw new HttpError(400,"Invalid line offset");
+    return reply(200,{statement:await call("usage_statement_detail",{p_org:requiredId(b.organization_id),p_statement_id:requiredId(b.statement_id),p_offset:offset})});
+   }
    if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
+   if(b.action==="usage_ops_overview")return reply(200,{overview:await call("usage_ops_overview",{p_search:b.search===undefined||b.search===""?"":field(b.search,120)})});
+   if(b.action==="usage_scan_begin"){
+    if(!deps.usage)throw new HttpError(503,"Live wallet import is disabled");
+    return reply(200,{scan:await call("usage_scan_begin")});
+   }
+   if(b.action==="usage_scan_next"){
+    if(!deps.usage)throw new HttpError(503,"Live wallet import is disabled");
+    if(Object.keys(b).some(k=>!["action","scan_id"].includes(k)))throw new HttpError(400,"Only the scan identifier is accepted");
+    const scan=requiredId(b.scan_id),work=object(await call("usage_scan_work",{p_scan_id:scan}));
+    if(typeof work.page_count!=="number"||!Number.isInteger(work.page_count)||work.page_count<0)throw Error("Invalid scan state");
+    const cursor=walletCursor(work.cursor),page=await deps.usage.page(cursor);
+    return reply(200,{scan:await call("usage_scan_record",{p_scan_id:scan,p_page_count:work.page_count,p_cursor:cursor,p_next_cursor:page.nextCursor,p_entries:page.entries})});
+   }
+   if(b.action==="usage_issue"){
+    if(!deps.billingEnabled)throw new HttpError(503,"Usage statement issuance is disabled");
+    if(b.reconciled!==true)throw new HttpError(400,"Confirm independent wallet reconciliation");
+    if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
+    return reply(200,{statement:await call("issue_usage_statement",{p_org:requiredId(b.organization_id),p_month:b.month,p_scan_id:requiredId(b.scan_id),p_verification:field(b.verification_reference,200)})});
+   }
+   if(b.action==="usage_receipt"){
+    if(!deps.billingEnabled)throw new HttpError(503,"Usage receipt recording is disabled");
+    if(b.verified_meridian_receipt!==true)throw new HttpError(400,"Confirm funds actually received by Meridian");
+    if(typeof b.amount!=="number"||!Number.isFinite(b.amount)||b.amount<=0||b.amount>=1e12||!/^\d+(\.\d{1,2})?$/.test(String(b.amount)))throw new HttpError(400,"Invalid amount");
+    if(typeof b.received_at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(b.received_at)||!Number.isFinite(Date.parse(b.received_at)))throw new HttpError(400,"Invalid receipt date");
+    return reply(200,{receipt:await call("record_usage_receipt",{p_org:requiredId(b.organization_id),p_reference:field(b.reference,80),p_amount:b.amount,p_received_at:b.received_at,p_verification:field(b.verification_reference,200)})});
+   }
    if(b.action==="usage_review")return reply(200,{review:await call("usage_review")});
    if(b.action==="usage_import"){
     if(!deps.usage)throw new HttpError(503,"Live wallet import is disabled");

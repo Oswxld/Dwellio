@@ -16,3 +16,10 @@
 .payment-setting-card dt{color:#718078}.payment-setting-card dd{font-weight:700;overflow-wrap:anywhere}
 .payment-setting-card .payment-check{display:flex;align-items:center;gap:10px}
 .payment-setting-card .payment-check input{width:18px;height:18px;flex:none}
+
+
+.usage-actions,.usage-history{display:flex;flex-wrap:wrap;gap:8px}
+.usage-lines{display:grid;gap:8px;list-style:none;padding:0;font-size:13px}
+.usage-lines li{display:flex;justify-content:space-between;align-items:start;gap:12px;border-bottom:1px solid #e0ebe3;padding-bottom:7px;overflow-wrap:anywhere}
+.usage-lines li b{flex:none}.usage-lines small{display:block;font-size:11px;color:#61766a}
+.usage-count{display:contents}
