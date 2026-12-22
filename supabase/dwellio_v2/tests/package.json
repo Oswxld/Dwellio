@@ -1,0 +1,11 @@
+{
+  "name": "dwellio-v2-phase2-db-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node integration.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.3.14"
+  }
+}
