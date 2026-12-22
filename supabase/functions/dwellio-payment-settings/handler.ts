@@ -1,4 +1,5 @@
 import { ChannelClient, identifier, object, type Target, type Channel } from "../_shared/palpluss_channels.ts";
+import { UsageHistoryClient,walletCursor } from "../_shared/palpluss_usage.ts";
 type Json=Record<string,unknown>;
 export class HttpError extends Error {constructor(public status:number,message:string){super(message)}}
 type Dependencies={
@@ -6,6 +7,7 @@ type Dependencies={
  authenticate:(jwt:string)=>Promise<string>;
  origins:ReadonlySet<string>;
  provider?:Pick<ChannelClient,"create"|"get">;
+ usage?:Pick<UsageHistoryClient,"page">;
 };
 const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
 const field=(x:unknown,max:number)=>{if(typeof x!=="string"||x.trim().length<1||x.trim().length>max)throw new HttpError(400,"Invalid details");return x.trim()};
@@ -31,7 +33,7 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    const actor=requiredId(await deps.authenticate(auth.slice(7)));
    const b=await body(req);
    const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
-   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage});
    if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
    if(b.action==="submit"){
     const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
@@ -40,7 +42,22 @@ export function createPaymentSettingsHandler(deps:Dependencies){
       p_account:type==="PAYBILL"?field(b.account_number,64):null,p_merchant_name:field(b.merchant_name,120)})});
    }
    if(b.action==="assign")return reply(200,{route:await call("assign_payment_destination",{p_property_id:requiredId(b.property_id),p_source_id:requiredId(b.source_id)})});
+   if(b.action==="usage_preview"){
+    if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
+    return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
+   }
    if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
+   if(b.action==="usage_review")return reply(200,{review:await call("usage_review")});
+   if(b.action==="usage_import"){
+    if(!deps.usage)throw new HttpError(503,"Live wallet import is disabled");
+    let cursor:string|null;try{cursor=walletCursor(b.cursor)}catch{throw new HttpError(400,"Invalid page cursor")}
+    // The browser supplies pagination only. Amounts, transaction IDs, and
+    // wallet entry IDs must come directly from the authenticated provider GET.
+    if(Object.keys(b).some(k=>!["action","cursor"].includes(k)))throw new HttpError(400,"Only a page cursor is accepted");
+    const page=await deps.usage.page(cursor);
+    const result=await call("import_usage_page",{p_entries:page.entries});
+    return reply(200,{result,next_cursor:page.nextCursor});
+   }
    if(b.action==="queue")return reply(200,{routes:await call("payment_ops_queue")});
    const routeId=requiredId(b.route_id);
    if(b.action==="reject")return reply(200,{route:await call("reject_payment_destination",{p_route_id:routeId})});
@@ -88,3 +105,4 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    console.error("Dwellio payment settings request requires review");return reply(503,{error:"Unable to verify request. Refresh the current status before retrying."})}
  };
 }
+
