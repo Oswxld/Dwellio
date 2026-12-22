@@ -11,8 +11,11 @@ const safeErrors:Record<string,{status:number;message:string}>={
   PT401:{status:401,message:"Invalid credentials or expired session"},
   PT403:{status:403,message:"Access denied or password change required"},
   PT404:{status:404,message:"Record not found"},
-  PT409:{status:409,message:"Account already exists or unavailable"},
-  "23505":{status:409,message:"Username or account already exists"},
+  PT409:{status:409,message:"Account, unit or lease is unavailable"},
+  "23505":{status:409,message:"Username, email or unit reservation already exists"},
+  "23514":{status:400,message:"Details violate a record constraint"},
+  "22P02":{status:400,message:"Invalid request details"},
+  "22003":{status:400,message:"Invalid numeric amount"},
 };
 async function rpc(name: string,payload: Record<string,unknown>):Promise<unknown>{
   const response=await fetch(supabaseUrl+"/rest/v1/rpc/dwellio_v2_"+name,{
@@ -43,3 +46,4 @@ async function getLandlordId(jwt:string):Promise<string>{
   return user.id;
 }
 Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins}));
+

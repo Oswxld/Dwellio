@@ -25,6 +25,13 @@ function fixture(){
       calls.push({name,payload});
       if(name==="begin_login")return deny?{allowed:false,retry_after_seconds:900}:{allowed:true,credential:notKnown?null:{tenant_id:tenant,organization_id:org,password_hash:stored,credential_version:version}};
       if(["issue_session","session","rotate_session"].includes(name))return {...session,password_hash:"DO_NOT_LEAK",credential_version:version};
+      if(name==="admin_onboarding_access") {
+        if(deny) throw new RequestError(403,"Access denied");
+        return {organization_code:"fixture-10"};
+      }
+      if(name==="admin_onboard_tenant")return {tenant_id:tenant,lease_id:version,organization_id:org,
+        organization_code:"fixture-10",username:"james",lease_status:"pending_confirmation",unit_status:"reserved",password_hash:"DO_NOT_LEAK"};
+      if(name==="tenant_respond_lease")return {lease_id:version,status:"active"};
       if(name==="admin_credentials")return {...session,managed_auth_enabled:true,is_active:true,password_hash:"DO_NOT_LEAK"};
       if(name==="begin_password_change")return {allowed:true,password_hash:stored,credential_version:version};
       if(name==="change_password")return {...session,must_change_password:false};
@@ -117,4 +124,37 @@ Deno.test("restricted CORS, unauthorized and invalid requests rejected without R
   const d=await f.handler(req({action:"login",password:"x".repeat(9000)}));equal(d.status,413);
   const e=await f.handler(new Request("https://example.test",{method:"OPTIONS",headers:{Origin:origin}}));equal(e.status,204);
   equal(e.headers.get("access-control-allow-origin"),origin);equal(f.calls.length,0);
+});
+
+
+
+const onboarding={action:"admin_onboard",organization_id:org,actor_id:"forged",username:"JAMES",
+  tenant:{full_name:"Fixture Tenant",phone:"0700000000",identification_type:"national_id",identification_number:"FIX123",email:"",date_of_birth:"",user_id:"forged"},
+  emergency_contact:{full_name:"Fixture Contact",phone:"0700000001",relationship:"Sibling"},
+  lease:{unit_id:tenant,start_date:"2026-01-01",end_date:"2027-01-01",rent_amount:15000,deposit_amount:15000,due_day:5,grace_period_days:0,billing_frequency:"monthly",notes:"",created_by:"forged"}};
+Deno.test("managed onboarding authorizes then provisions one-time password and whitelisted payload",async()=>{
+  const f=fixture();
+  const r=await f.handler(req(onboarding,"valid.landlord.jwt"));
+  equal(r.status,200);const b=await r.json();ok(isNewPassword(b.temporary_password));
+  equal(b.organization_code,"fixture-10");equal(b.username,"james");ok(!("password_hash" in b));
+  equal(f.calls[0],{name:"admin_onboarding_access",payload:{p_actor_id:owner,p_organization_id:org}});
+  equal(f.calls[1].name,"admin_onboard_tenant");equal(f.calls[1].payload.p_actor_id,owner);
+  equal(f.calls[1].payload.p_password_hash,"HASH_ONLY");
+  ok(!JSON.stringify(f.calls).includes("forged"));ok(!JSON.stringify(f.calls).includes(b.temporary_password));
+});
+Deno.test("unauthorized onboarding never reaches mutation or returns credentials",async()=>{
+  const f=fixture();f.setDenied(true);
+  const r=await f.handler(req(onboarding,"valid.landlord.jwt"));
+  equal(r.status,403);equal(f.calls.length,1);ok(!("temporary_password" in await r.json()));
+  const t=await f.handler(req(onboarding,issueToken()));equal(t.status,401);equal(f.calls.length,1);
+});
+Deno.test("lease response forwards only tenant token digest, lease ID and decision",async()=>{
+  const f=fixture();const token=issueToken();
+  const r=await f.handler(req({action:"respond_lease",lease_id:version,decision:"accept",tenant_id:"forged",actor_id:"forged"},token));
+  equal(r.status,200);equal(await r.json(),{lease:{lease_id:version,status:"active"}});
+  equal(f.calls[0],{name:"tenant_respond_lease",payload:{p_token_hash:await tokenDigest(token),p_lease_id:version,p_decision:"accept"}});
+  const invalid=await f.handler(req({action:"respond_lease",lease_id:version,decision:"forge"},token));equal(invalid.status,400);equal(f.calls.length,1);
+});
+Deno.test("new password minimum is exactly 12 characters",()=>{
+  ok(!isNewPassword("a".repeat(11)));ok(isNewPassword("a".repeat(12)));
 });

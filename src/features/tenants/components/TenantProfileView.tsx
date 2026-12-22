@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import MoveOutSuite from './MoveOutSuite'
+import TenantAccountPanel from './TenantAccountPanel'
 import {
   decideMoveOutRequest, updateTenantContactDetails,
   type TenantProfile, type TenantMoveOutRequest, type TenantInvoice,
@@ -120,7 +121,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
   function setTab(next:Tab) { setSearchParams({view:next}) }
   function startEdit() {
     setEditName(profile.tenant.full_name)
-    setEditEmail(profile.tenant.email)
+    setEditEmail(profile.tenant.email ?? '')
     setEditPhone(profile.tenant.phone)
     setModalError('')
     setEditOpen(true)
@@ -188,7 +189,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
             <p className="ts-profile-location"><Icon name="apartment"/> {lease ? `${lease.propertyName} · ${lease.unitName}` : 'No current unit'}</p>
             <div className="ts-profile-contacts">
               <a href={`tel:${profile.tenant.phone}`}><Icon name="call"/>{profile.tenant.phone}</a>
-              <a href={`mailto:${profile.tenant.email}`}><Icon name="mail"/>{profile.tenant.email}</a>
+              {profile.tenant.email && <a href={`mailto:${profile.tenant.email}`}><Icon name="mail"/>{profile.tenant.email}</a>}
             </div>
           </div>
         </div>
@@ -267,12 +268,12 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
               action={<button className="ts-link-action" onClick={startEdit}><Icon name="edit"/> Edit</button>}>
               <div className="ts-stack-sm">
                 <Detail label="Full name" value={profile.tenant.full_name}/>
-                <Detail label="Email" value={profile.tenant.email}/>
+                <Detail label="Email" value={profile.tenant.email ?? 'Not provided'}/>
                 <Detail label="Phone" value={profile.tenant.phone}/>
-                <Detail label="Dwellio account" value={profile.tenant.user_id ? 'Account linked' : 'Not linked yet'}/>
                 <Detail label="Date of birth" value={dateLabel(profile.tenant.date_of_birth)}/>
               </div>
             </InfoCard>
+            <TenantAccountPanel key={`${organizationId}:${profile.tenant.id}`} organizationId={organizationId} tenantId={profile.tenant.id}/>
             <InfoCard icon="contact_emergency" title="Emergency contacts">
               {profile.contacts.length ? profile.contacts.map((c,i) => (
                 <div className="ts-contact-row" key={i}>
@@ -442,7 +443,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
             <p className="ts-muted-note">Update contact details only. Identification and lease terms will not change.</p>
             <div className="ts-form-stack">
               <label>Full name<input required minLength={2} maxLength={150} value={editName} onChange={e=>setEditName(e.target.value)}/></label>
-              <label>Email<input type="email" required value={editEmail} onChange={e=>setEditEmail(e.target.value)}/></label>
+              <label>Email (optional)<input type="email" value={editEmail} onChange={e=>setEditEmail(e.target.value)}/></label>
               <label>Phone<input type="tel" required minLength={7} maxLength={30} value={editPhone} onChange={e=>setEditPhone(e.target.value)}/></label>
             </div>
             {modalError && <p role="alert" className="ts-form-error">{modalError}</p>}
@@ -483,3 +484,4 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
     </div>
   )
 }
+

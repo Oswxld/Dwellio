@@ -115,6 +115,28 @@ export function createTenantHandler(deps: TenantDependencies) {
         }));
         return respond(200,{token,session});
       }
+      if(action==="admin_onboard") {
+        const actor=requiredId(await deps.getLandlordId(bearer(req)));
+        const organization=requiredId(body.organization_id);
+        const username=name(body.username,usernamePattern,64);
+        const tenant=asRecord(body.tenant), contact=asRecord(body.emergency_contact), lease=asRecord(body.lease);
+        requiredId(lease.unit_id);
+        // Authorize before Argon2id, and repeat membership/availability checks inside the atomic RPC.
+        await deps.rpc("admin_onboarding_access",{p_actor_id:actor,p_organization_id:organization});
+        const temporary=makeTemporaryPassword();
+        const result=asRecord(await deps.rpc("admin_onboard_tenant",{
+          p_actor_id:actor,p_organization_id:organization,p_username:username,p_password_hash:await passwords.hash(temporary),
+          p_tenant:{full_name:tenant.full_name,email:tenant.email,phone:tenant.phone,identification_type:tenant.identification_type,
+            identification_number:tenant.identification_number,date_of_birth:tenant.date_of_birth},
+          p_emergency_contact:{full_name:contact.full_name,relationship:contact.relationship,phone:contact.phone},
+          p_lease:{unit_id:lease.unit_id,start_date:lease.start_date,end_date:lease.end_date,rent_amount:lease.rent_amount,
+            deposit_amount:lease.deposit_amount,due_day:lease.due_day,grace_period_days:lease.grace_period_days,
+            billing_frequency:lease.billing_frequency,notes:lease.notes}
+        }));
+        return respond(200,{tenant_id:result.tenant_id,lease_id:result.lease_id,organization_id:result.organization_id,
+          organization_code:result.organization_code,username:result.username,lease_status:result.lease_status,
+          unit_status:result.unit_status,temporary_password:temporary});
+      }
       if(adminActions.has(action)) {
         // Never use actor_id from JSON. Verify the landlord's Supabase Auth token.
         const actor=requiredId(await deps.getLandlordId(bearer(req)));
@@ -157,6 +179,12 @@ export function createTenantHandler(deps: TenantDependencies) {
           p_new_password_hash:newHash,p_new_token_hash:await tokenDigest(token)}));
         return respond(200,{token,session});
       }
+      if(action==="respond_lease") {
+        if(body.decision!=="accept"&&body.decision!=="decline") throw new RequestError(400,"Invalid lease decision");
+        return respond(200,{lease:await deps.rpc("tenant_respond_lease",{
+          p_token_hash:digest,p_lease_id:requiredId(body.lease_id),p_decision:body.decision
+        })});
+      }
       if(action==="portal") return respond(200,{portal:await deps.rpc("tenant_portal",{p_token_hash:digest})});
       if(action==="invoices") {
         const limit=body.limit??50, offset=body.offset??0;
@@ -174,3 +202,4 @@ export function createTenantHandler(deps: TenantDependencies) {
     }
   };
 }
+

@@ -3,7 +3,7 @@ import { supabase } from '../../../lib/supabase'
 export type TenantRecord = {
   id: string
   full_name: string
-  email: string
+  email: string | null
   phone: string
   identification_type: string
   date_of_birth: string | null
@@ -393,12 +393,12 @@ export async function updateTenantContactDetails(
   const email = input.email.trim().toLowerCase()
   const phone = input.phone.trim()
   if (fullName.length < 2 || fullName.length > 150) throw new Error('Enter a valid full name.')
-  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error('Enter a valid email address.')
+  if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new Error('Enter a valid email address.')
   if (phone.length < 7 || phone.length > 30) throw new Error('Enter a valid phone number.')
 
   const { data, error } = await supabase
     .from('tenants')
-    .update({ full_name: fullName, email, phone })
+    .update({ full_name: fullName, email: email || null, phone })
     .eq('id', tenantId)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
@@ -408,3 +408,4 @@ export async function updateTenantContactDetails(
     throw new Error('Tenant details could not be updated. Check your organization permissions.')
   }
 }
+

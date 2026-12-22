@@ -73,7 +73,7 @@ export default function TenantDirectoryView({ profiles }: Props) {
       const matchesText = !text || [
         profile.tenant.full_name, profile.tenant.phone, profile.tenant.email,
         ...profile.leases.flatMap(lease => [lease.unitName, lease.propertyName, lease.buildingName]),
-      ].some(value => value.toLowerCase().includes(text))
+      ].some(value => (value ?? '').toLowerCase().includes(text))
       const matchesProperty = propertyFilter === 'all' || profile.leases.some(lease => lease.propertyId === propertyFilter)
       const matchesStatus = statusFilter === 'all' ||
         (statusFilter === 'pending' && ['pending_confirmation','pending_acceptance'].includes(l?.status ?? '')) ||
@@ -204,7 +204,7 @@ export default function TenantDirectoryView({ profiles }: Props) {
                       <td>
                         <Link className="ts-person" to={`/tenants/${profile.tenant.id}`}>
                           <span className="ts-avatar">{initials(profile.tenant.full_name)}</span>
-                          <span className="ts-person-text"><strong>{profile.tenant.full_name}</strong><small>{profile.tenant.phone} · {profile.tenant.email}</small></span>
+                          <span className="ts-person-text"><strong>{profile.tenant.full_name}</strong><small>{profile.tenant.phone}{profile.tenant.email ? ` · ${profile.tenant.email}` : ''}</small></span>
                         </Link>
                       </td>
                       <td><span className="ts-cell-primary">{lease?.unitName ?? '—'}</span><span className="ts-cell-secondary">{lease?.propertyName ?? 'No active property'}</span></td>
@@ -226,3 +226,4 @@ export default function TenantDirectoryView({ profiles }: Props) {
     </div>
   )
 }
+

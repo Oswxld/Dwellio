@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { invokeManagedTenant, type CredentialReceipt } from './managedTenantAccounts'
 
 export type PropertyOption = {
   id: string
@@ -27,6 +28,7 @@ export type UnitOption = {
 }
 
 export type TenantOnboardingInput = {
+  username: string
   tenant: {
     full_name: string
     email: string
@@ -127,33 +129,24 @@ export async function getTenantSetupUnits(
   return data as UnitOption[]
 }
 
-export async function createTenantWithLease(
+export type TenantOnboardingResult = CredentialReceipt & {
+  tenant_id: string
+  lease_id: string
+  organization_id: string
+  lease_status: 'pending_confirmation'
+  unit_status: 'reserved'
+}
+
+export function createTenantWithLease(
   organizationId: string,
   input: TenantOnboardingInput,
 ) {
-  const { data, error } = await supabase.rpc(
-    'create_tenant_with_lease',
-    {
-      p_organization_id: organizationId,
-      p_tenant: input.tenant,
-      p_emergency_contact:
-        input.emergency_contact,
-      p_lease: input.lease,
-    },
-  )
-
-  if (error) {
-
-  console.error
-  ('create_tenant_with_lease failed:', error)
-  throw error
-}
-
-  return data as {
-    tenant_id: string
-    lease_id: string
-    linked_user_id: string | null
-    lease_status: 'pending_acceptance'
-    unit_status: 'reserved'
-  }
+  return invokeManagedTenant<TenantOnboardingResult>({
+    action: 'admin_onboard',
+    organization_id: organizationId,
+    username: input.username.trim().toLowerCase(),
+    tenant: input.tenant,
+    emergency_contact: input.emergency_contact,
+    lease: input.lease,
+  })
 }

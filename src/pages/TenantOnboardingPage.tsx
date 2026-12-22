@@ -9,12 +9,16 @@ import {
   type FloorOption,
   type PropertyOption,
   type TenantOnboardingInput,
+  type TenantOnboardingResult,
   type UnitOption,
 } from '../lib/tenantLeases'
+
+import { managedUsernamePattern } from '../lib/managedTenantAccounts'
 
 type Step = 1 | 2 | 3 | 4 | 5 | 6
 
 const initialForm: TenantOnboardingInput = {
+  username: '',
   tenant: {
     full_name: '',
     email: '',
@@ -78,7 +82,8 @@ export default function TenantOnboardingPage({
 
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
+  const [receipt, setReceipt] = useState<TenantOnboardingResult | null>(null)
+  const [copyStatus, setCopyStatus] = useState('')
 
   const progress = useMemo(
     () => `${Math.round((step / 6) * 100)}%`,
@@ -257,10 +262,14 @@ export default function TenantOnboardingPage({
       }
 
       if (
-        !form.tenant.email.trim() ||
-        !form.tenant.email.includes('@')
+        form.tenant.email.trim() &&
+        !/^\S+@\S+\.\S+$/.test(form.tenant.email.trim())
       ) {
         return 'Enter a valid email address.'
+      }
+
+      if (!managedUsernamePattern.test(form.username.trim().toLowerCase())) {
+        return 'Choose a username of 3–64 characters: letters, numbers, dots, underscores or hyphens.'
       }
 
       if (!form.tenant.phone.trim()) {
@@ -369,38 +378,50 @@ export default function TenantOnboardingPage({
   }
 
   async function finish() {
+    if (saving || receipt) return
     setError('')
     setSaving(true)
-
     try {
-      const result =
-        await createTenantWithLease(
-          organizationId,
-          form,
-        )
-
-      setSuccess(
-        result.linked_user_id
-          ? 'Tenant created and linked to their existing Dwellio account. The lease is waiting for their acceptance.'
-          : 'Tenant created. The lease is waiting for tenant acceptance and the unit is now reserved.',
-      )
-
-      setTimeout(onComplete, 1000)
+      setReceipt(await createTenantWithLease(organizationId, form))
     } catch (err) {
-  if (err && typeof err === 'object' && 'message' in err) {
-    // Typecast as any to bypass the unknown check, then enforce string
-    setError(String((err as any).message));
-  } 
-  else if (err instanceof Error) {
-    setError(err.message);
-  } 
-  else {
-    setError('Something went wrong. Please try again.');
-  }
-} finally {
+      setError(err instanceof Error ? err.message : 'Unable to create tenant. Please try again.')
+    } finally {
       setSaving(false)
     }
   }
+
+  async function copyCredentials() {
+    if (!receipt) return
+    try {
+      await navigator.clipboard.writeText(
+        `Organization code: ${receipt.organization_code}\nUsername: ${receipt.username}\nTemporary password: ${receipt.temporary_password}`,
+      )
+      setCopyStatus('Copied. Share privately with the tenant.')
+    } catch {
+      setCopyStatus('Could not copy. Select and copy the values manually.')
+    }
+  }
+
+  if (receipt) return (
+    <main className="onboarding-shell">
+      <section className="setup-card tenant-setup-card">
+        <div className="brand">dwellio<span>.</span></div>
+        <h1>Tenant created.</h1>
+        <p className="muted">The unit is reserved and the lease is awaiting tenant acceptance. No tenant email account was created.</p>
+        <div className="alert success">Share these credentials privately. The temporary password is shown only now and must be changed at first sign-in.</div>
+        <div className="form-grid">
+          <label>Organization code<input readOnly value={receipt.organization_code}/></label>
+          <label>Username<input readOnly value={receipt.username}/></label>
+          <label>Temporary password<input readOnly autoComplete="off" value={receipt.temporary_password}/></label>
+        </div>
+        {copyStatus && <p role="status" className="muted">{copyStatus}</p>}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={() => void copyCredentials()}>Copy login details</button>
+          <button type="button" className="primary" onClick={() => { setReceipt(null); onComplete() }}>Done</button>
+        </div>
+      </section>
+    </main>
+  )
 
   return (
     <main className="onboarding-shell">
@@ -426,9 +447,8 @@ export default function TenantOnboardingPage({
             <h1>Who are we adding?</h1>
 
             <p className="muted">
-              Start with the tenant’s basic contact
-              details. If they already have a Dwellio
-              account, we’ll link it automatically.
+              Add contact details and choose a unique username for this organization.
+              The tenant does not need an email account.
             </p>
 
             <div className="form-grid">
@@ -448,7 +468,7 @@ export default function TenantOnboardingPage({
               </label>
 
               <label>
-                Email
+                Email <span className="optional">optional</span>
                 <input
                   type="email"
                   value={form.tenant.email}
@@ -459,6 +479,17 @@ export default function TenantOnboardingPage({
                     )
                   }
                   placeholder="john@example.com"
+                />
+              </label>
+
+              <label>
+                Portal username
+                <input
+                  value={form.username}
+                  onChange={e => setForm(prev => ({ ...prev, username: e.target.value.toLowerCase() }))}
+                  placeholder="john.kamau"
+                  autoComplete="off"
+                  maxLength={64}
                 />
               </label>
 
@@ -955,8 +986,9 @@ export default function TenantOnboardingPage({
 
               <ReviewRow
                 label="Email"
-                value={form.tenant.email}
+                value={form.tenant.email || 'Not provided'}
               />
+              <ReviewRow label="Portal username" value={form.username.trim().toLowerCase()} />
 
               <ReviewRow
                 label="Phone"
@@ -997,12 +1029,6 @@ export default function TenantOnboardingPage({
           </div>
         )}
 
-        {success && (
-          <div className="alert success">
-            {success}
-          </div>
-        )}
-
         <div className="actions">
           {step === 1 && (
             <button
@@ -1017,6 +1043,7 @@ export default function TenantOnboardingPage({
             <button
               className="secondary"
               onClick={back}
+              disabled={saving}
             >
               Back
             </button>
@@ -1037,7 +1064,7 @@ export default function TenantOnboardingPage({
             >
               {saving
                 ? 'Creating tenant…'
-                : 'Create & send lease'}
+                : 'Create tenant & lease'}
             </button>
           )}
         </div>
