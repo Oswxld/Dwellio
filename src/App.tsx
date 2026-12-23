@@ -238,6 +238,7 @@ function LandlordApp() {
   ) {
     return (
       <OnboardingPage
+        key={user.id}
         user={user}
         onComplete={
           () =>

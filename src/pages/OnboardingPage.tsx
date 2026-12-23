@@ -1,27 +1,53 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import type { BuildingSetup, FloorDraft } from '../types/domain'
 import { OnboardingFrame, SetupIcon, type SetupStep } from '../components/auth/OnboardingFrame'
 import { AuthAlert } from '../components/auth/MeridianAuth'
+import { FloorConfigurator, FloorStackPreview, SetupResult, UnitNaming, boundedInteger, totalUnits, unitIssues, type SaveState } from '../components/auth/SetupFinalSteps'
 import '../styles/meridian-setup.css'
 
 const uid = () => crypto.randomUUID()
 const makeFloor = (index: number): FloorDraft => ({ id: uid(), name: index === 0 ? 'Ground' : `Floor ${index}`, floorNumber: index, unitCount: 1, units: [{ id: uid(), name: '', position: 0 }] })
 const boundedCount = (value:string, max:number) => value.trim()!=='' && Number.isInteger(Number(value)) && Number(value)>=1 && Number(value)<=max ? Number(value) : null
-const clampCount = (value:string, max:number) => Math.min(max,Math.max(1,Math.trunc(Number(value))||1))
+type SetupDraft = {step:SetupStep;orgName:string;propertyName:string;address:string;buildingCount:string;buildings:BuildingSetup[];draftId:string;status:SaveState;error:string}
+function readDraft(key:string):SetupDraft {
+  const empty:SetupDraft={step:1,orgName:'',propertyName:'',address:'',buildingCount:'1',buildings:[],draftId:uid(),status:'editing',error:''}
+  try {
+    const d=JSON.parse(sessionStorage.getItem(key)??'null') as SetupDraft|null
+    if(!d||![1,2,3,4,5].includes(d.step)||typeof d.orgName!=='string'||typeof d.propertyName!=='string'||typeof d.address!=='string'||typeof d.buildingCount!=='string'||typeof d.draftId!=='string'||!Array.isArray(d.buildings)||d.buildings.length>100||!d.buildings.every(b=>typeof b.id==='string'&&typeof b.name==='string'&&Array.isArray(b.floors)&&b.floors.length<=100&&b.floors.every(f=>typeof f.id==='string'&&typeof f.name==='string'&&Number.isInteger(f.floorNumber)&&Number.isInteger(f.unitCount)&&f.unitCount>=1&&f.unitCount<=500&&Array.isArray(f.units)&&f.units.length===f.unitCount&&f.units.every(u=>typeof u.id==='string'&&typeof u.name==='string'&&Number.isInteger(u.position)))))return empty
+    if(d.step>3&&(!d.buildings.length||d.buildings.some(b=>!b.floors.length)))return empty
+    if(d.status==='complete')return empty
+    return {...d,status:d.status==='saving'||d.status==='failed'?'failed':'editing',error:d.status==='saving'?'The previous save could not be confirmed. Retry to check your setup.':typeof d.error==='string'?d.error:''}
+  } catch{return empty}
+}
 
-export default function OnboardingPage({ onComplete }: { user: User; onComplete: () => void }) {
-  const [step, setStep] = useState<SetupStep>(1)
-  const [orgName, setOrgName] = useState('')
-  const [propertyName, setPropertyName] = useState('')
-  const [address, setAddress] = useState('')
-  const [buildingCount, setBuildingCount] = useState('1')
-  const [buildings, setBuildings] = useState<BuildingSetup[]>([])
+export default function OnboardingPage({ user, onComplete }: { user: User; onComplete: () => void }) {
+  const storageKey='dwellio.setup.draft.v2.'+user.id
+  const [draft]=useState(()=>readDraft(storageKey))
+  const [step, setStep] = useState<SetupStep>(draft.step)
+  const [orgName, setOrgName] = useState(draft.orgName)
+  const [propertyName, setPropertyName] = useState(draft.propertyName)
+  const [address, setAddress] = useState(draft.address)
+  const [buildingCount, setBuildingCount] = useState(draft.buildingCount)
+  const [buildings, setBuildings] = useState<BuildingSetup[]>(draft.buildings)
   const [generating, setGenerating] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [saveState,setSaveState]=useState<SaveState>(draft.status)
+  const [saveError,setSaveError]=useState(draft.error)
+  const [retained,setRetained]=useState(false)
+  const [showUnitErrors,setShowUnitErrors]=useState(false)
+  const [expanded,setExpanded]=useState<number|null>(0)
+  const [floorCounts,setFloorCounts]=useState<Record<string,string>>({})
   const [error, setError] = useState('')
   const [fieldError, setFieldError] = useState('')
+  const saving=saveState==='saving'
+  useEffect(()=>{
+    try {
+      if(saveState==='complete'){sessionStorage.removeItem(storageKey);return}
+      const value:SetupDraft={step,orgName,propertyName,address,buildingCount,buildings,draftId:draft.draftId,status:saveState,error:saveError}
+      sessionStorage.setItem(storageKey,JSON.stringify(value));setRetained(true)
+    } catch{setRetained(false)}
+  },[storageKey,step,orgName,propertyName,address,buildingCount,buildings,draft.draftId,saveState,saveError])
   const generatingLock = useRef(false)
   const savingLock = useRef(false)
   const count=boundedCount(buildingCount,100)
@@ -32,6 +58,7 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
   function updateName(i:number,name:string) {setBuildings(prev=>prev.map((b,j)=>i===j?{...b,name}:b));setError('')}
   function makeBuildings() {
     if (generatingLock.current || count===null) return
+    if(buildings.slice(count).some(b=>b.floors.some(f=>f.units.some(u=>u.name.trim())))&&!window.confirm('Reducing buildings will remove the named units in those buildings. Continue?'))return
     generatingLock.current=true
     setGenerating(true);setError('')
     // Give React a paint for the pending state before constructing the draft.
@@ -41,8 +68,18 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
       finally {generatingLock.current=false;setGenerating(false)}
     }))
   }
-  function configureBuildingFloors(buildingIndex:number,count:number) {
-    setBuildings(prev=>prev.map((b,i)=>i!==buildingIndex?b:{...b,floors:Array.from({length:count},(_,fi)=>b.floors[fi]??makeFloor(fi))}))
+  function configureBuildingFloors(bi:number) {
+    const b=buildings[bi]
+    const count=boundedInteger(floorCounts[b.id]??String(b.floors.length),100)
+    if(count===null)return
+    if(b.floors.slice(count).some(f=>f.units.some(u=>u.name.trim()))&&!window.confirm('Reducing floors will remove the named units on those floors. Continue?'))return
+    setBuildings(prev=>prev.map((b,i)=>i!==bi?b:{...b,floors:Array.from({length:count},(_,fi)=>b.floors[fi]??makeFloor(fi))}))
+    setFloorCounts(prev=>({...prev,[b.id]:String(count)}));setError('')
+  }
+  function setUnitCount(bi:number,fi:number,n:number) {
+    const f=buildings[bi].floors[fi]
+    setFloor(bi,fi,{unitCount:n,units:Array.from({length:n},(_,p)=>f.units[p]??{id:uid(),name:'',position:p})})
+    setError('')
   }
   function setFloor(buildingIndex:number,floorIndex:number,patch:Partial<FloorDraft>) {
     setBuildings(prev=>prev.map((b,bi)=>bi!==buildingIndex?b:{...b,floors:b.floors.map((f,fi)=>fi!==floorIndex?f:{...f,...patch})}))
@@ -64,6 +101,10 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
       // Initialise the default one-floor selection rather than displaying a phantom floor.
       setBuildings(prev=>prev.map(b=>b.floors.length?b:{...b,floors:[makeFloor(0)]}))
     }
+    if(step===4){
+      const pending=buildings.findIndex(b=>boundedInteger(floorCounts[b.id]??String(b.floors.length),100)!==b.floors.length)
+      if(pending>=0){setExpanded(pending);setError('Regenerate floors to apply the new floor count before continuing.');return}
+    }
     if (step===4&&buildings.some(b=>!b.name.trim()||!b.floors.length||b.floors.some(f=>!f.name.trim()||f.unitCount<1))) {
       setError('Every building needs a name and at least one configured floor with at least one unit.');return
     }
@@ -71,20 +112,34 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
   }
   async function finish() {
     if(savingLock.current)return
-    if(!orgName.trim()||!propertyName.trim()||!ready||buildings.some(b=>!b.name.trim()||!b.floors.length||b.floors.some(f=>!f.name.trim()||f.units.length!==f.unitCount||f.units.some(u=>!u.name.trim())))) {
-      setError('Please give every building, floor, and unit a name before finishing setup.');return
+    if(!orgName.trim()||!propertyName.trim()||!ready||buildings.some(b=>!b.name.trim()||!b.floors.length||b.floors.some(f=>!f.name.trim()||f.units.length!==f.unitCount))) {
+      setError('Please give every building, floor, and unit a name before finishing setup.');setSaveState('editing');return
     }
-    savingLock.current=true;setSaving(true);setError('')
+    if(unitIssues(buildings).length){setShowUnitErrors(true);setSaveState('editing');window.scrollTo({top:0});return}
+    const isRetry=saveState==='failed'||!!saveError
+    savingLock.current=true;setSaveState('saving');setError('');setSaveError('');window.scrollTo({top:0})
+    // Persist the pending marker before the request, even if the tab reloads
+    // before React has a chance to run its storage effect.
+    try {sessionStorage.setItem(storageKey,JSON.stringify({step,orgName,propertyName,address,buildingCount,buildings,draftId:draft.draftId,status:'saving',error:''} satisfies SetupDraft));setRetained(true)}
+    catch {setRetained(false)}
     try {
+      const slug=slugify(orgName,draft.draftId)
+      // Before retrying after a possibly lost response, check whether the
+      // authenticated owner already has a completed organisation.
+      if(isRetry){
+        const {data:existing,error:lookupError}=await supabase.from('organization_members').select('organization_id, organizations!inner(id, setup_completed)').eq('user_id',user.id).eq('status','active').in('role',['owner','admin','manager','staff']).eq('organizations.setup_completed',true).limit(1).maybeSingle()
+        if(lookupError)throw new Error('Could not verify the previous save. Please try again.')
+        if(existing){try{sessionStorage.removeItem(storageKey)}catch{/* storage unavailable */}onComplete();return}
+      }
       const payload=buildings.map(b=>({name:b.name.trim(),floors:b.floors.map(f=>({name:f.name.trim(),floorNumber:f.floorNumber,units:f.units.map(u=>({name:u.name.trim()}))}))}))
       const {data:organizationId,error:onboardingError}=await supabase.rpc('complete_onboarding',{
-        p_org_name:orgName.trim(),p_org_slug:slugify(orgName),p_property_name:propertyName.trim(),p_address:address.trim(),p_buildings:payload,
+        p_org_name:orgName.trim(),p_org_slug:slug,p_property_name:propertyName.trim(),p_address:address.trim(),p_buildings:payload,
       })
       if(onboardingError)throw new Error(onboardingError.message)
-      if(!organizationId)throw new Error('Onboarding completed without creating an organization.')
-      onComplete()
-    } catch(err) {setError(err instanceof Error?err.message:'Could not finish setup. Please try again.')}
-    finally {savingLock.current=false;setSaving(false)}
+      if(!organizationId)throw new Error('The server did not confirm setup completion.')
+      setSaveState('complete')
+    } catch(err) {setSaveError(err instanceof Error?err.message:'Could not finish setup. Please try again.');setSaveState('failed')}
+    finally {savingLock.current=false}
   }
   function submit(e:FormEvent) {e.preventDefault();if(generating||saving)return;if(step===5)void finish();else validateAndNext()}
   const busy=generating||saving
@@ -92,14 +147,16 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
     <label htmlFor="setup-required-field">{name}</label><input id="setup-required-field" value={value} onChange={e=>{setValue(e.target.value);setFieldError('')}} placeholder={placeholder} aria-required="true" aria-invalid={!!fieldError} aria-describedby={fieldError?'setup-field-error':hint?'setup-field-hint':undefined}/>
     {fieldError?<small role="alert" id="setup-field-error"><SetupIcon name="error"/>{fieldError}</small>:hint&&<small className="setup-desktop-hint" id="setup-field-hint">{hint}</small>}
   </div>
-  return <OnboardingFrame step={step} orgName={orgName} propertyName={propertyName} address={address} count={count} buildings={buildings} generating={generating}>
-    <div className="setup-heading">
+  if(saveState!=='editing')return <SetupResult state={saveState} orgName={orgName.trim()} propertyName={propertyName.trim()} address={address} buildings={buildings} error={saveError} retained={retained} retry={()=>void finish()} review={()=>{setSaveState('editing');setStep(5);window.scrollTo({top:0})}} openWorkspace={onComplete}/>
+  return <OnboardingFrame step={step} orgName={orgName} propertyName={propertyName} address={address} count={count} buildings={buildings} generating={generating} preview={step===4?<FloorStackPreview buildings={buildings} active={expanded}/>:undefined}>
+    {step!==5&&<div className={`setup-heading ${step===4?'setup-config-heading':''}`}>
       {step===2&&<div className="setup-parent"><SetupIcon name="folder"/>Organisation: {orgName.trim()}</div>}
       {step===3&&!ready&&!generating&&<div className="setup-parent"><SetupIcon name="building"/>{orgName.trim()} · {propertyName.trim()}</div>}
-      <h1>{step===1?'Let’s set up your organisation.':step===2?'Add your first property.':step===3?'How many buildings?':step===4?'Configure each building.':'Name your units.'}</h1>
-      <p>{step===1?'One organisation can manage multiple properties, buildings, and tenant ledgers under one roof.':step===2?'Name the estate or apartment block you want to set up first.':step===3?generating?`Preparing editable building fields for ${propertyName.trim()}.`:ready?`Name each building inside ${propertyName.trim()}. You can edit these names anytime.`:`Enter the number of blocks or wings in ${propertyName.trim()}, then generate fields to name each one.`:step===4?'Floors can have different numbers of units. Name floors however the property actually labels them.':'Start at the bottom floor. Enter moves left to right, then up to the next floor.'}</p>
-    </div>
-    <form className="setup-form" onSubmit={submit} noValidate aria-busy={busy}>
+      <h1>{step===1?'Let’s set up your organisation.':step===2?'Add your first property.':step===3?'How many buildings?':'Configure buildings'}</h1>
+      <p>{step===1?'One organisation can manage multiple properties, buildings, and tenant ledgers under one roof.':step===2?'Name the estate or apartment block you want to set up first.':step===3?generating?`Preparing editable building fields for ${propertyName.trim()}.`:ready?`Name each building inside ${propertyName.trim()}. You can edit these names anytime.`:`Enter the number of blocks or wings in ${propertyName.trim()}, then generate fields to name each one.`:`Set floor names and unit counts for each block in ${propertyName.trim()}.`}</p>
+      {step===4&&<span className="setup-total"><SetupIcon name="grid"/>Total: {totalUnits(buildings)} units</span>}
+    </div>}
+    <form className={`setup-form ${step===4?'setup-config-form':step===5?'setup-naming-form':''}`} onSubmit={submit} noValidate aria-busy={busy}>
       {step===1&&field('Organisation name',orgName,setOrgName,'e.g. SKL Homes','Shown on rent statements, tenant portals, and receipts.')}
       {step===2&&<>{field('Property name',propertyName,setPropertyName,'e.g. SKL Plaza')}<label className="setup-field"><span>Address <small className="setup-optional">Optional</small></span><input value={address} onChange={e=>setAddress(e.target.value)} placeholder="e.g. Gataka Road, Nairobi"/></label></>}
       {step===3&&<>
@@ -121,35 +178,17 @@ export default function OnboardingPage({ onComplete }: { user: User; onComplete:
           </div>
         </section>}
       </>}
-      {step===4&&<div className="setup-building-configs">{buildings.map((b,bi)=><article className="setup-hierarchy" key={b.id}>
-        <label className="setup-field">Building {bi+1}<input value={b.name} onChange={e=>updateName(bi,e.target.value)}/></label>
-        <label className="setup-field">Number of floors<input type="number" min={1} max={100} value={b.floors.length} onChange={e=>configureBuildingFloors(bi,clampCount(e.target.value,100))}/></label>
-        <div className="setup-floor-list">{b.floors.map((f,fi)=><div className="setup-floor-row" key={f.id}><label className="setup-field">Floor name<input value={f.name} onChange={e=>setFloor(bi,fi,{name:e.target.value})}/></label><label className="setup-field">Units<input aria-label={`Units on ${f.name}`} type="number" min={1} max={500} value={f.unitCount} onChange={e=>{const n=clampCount(e.target.value,500);setFloor(bi,fi,{unitCount:n,units:Array.from({length:n},(_,p)=>f.units[p]??{id:uid(),name:'',position:p})})}}/></label></div>)}</div>
-      </article>)}</div>}
-      {step===5&&<VisualBuilder buildings={buildings} setUnitName={setUnitName} disabled={saving}/>}
+      {step===4&&<FloorConfigurator buildings={buildings} expanded={expanded} onExpand={setExpanded} floorCounts={floorCounts} onFloorCount={(id,value)=>{setFloorCounts(prev=>({...prev,[id]:value}));setError('')}} regenerate={configureBuildingFloors} onFloorPatch={setFloor} onUnitCount={setUnitCount}/>}
+      {step===5&&<UnitNaming buildings={buildings} propertyName={propertyName.trim()} showErrors={showUnitErrors} onName={setUnitName} onBack={()=>move(4)}/>}
       {error&&<AuthAlert>{error}</AuthAlert>}
-      <div className={`setup-actions ${step===1?'single':''}`}>
+      {step!==5&&<div className={`setup-actions ${step===1?'single':''}`}>
         {step>1&&<button type="button" className="setup-secondary" disabled={busy} onClick={()=>move((step-1) as SetupStep)}><SetupIcon name="back"/>Back</button>}
-        <button type="submit" className="setup-primary" disabled={busy||(step===3&&!ready)}>{saving?<><span className="meridian-auth-progress" aria-hidden="true"/>Creating property…</>:<>{step===5?'Finish setup':'Continue'}<SetupIcon name="forward"/></>}</button>
-      </div>
+        <button type="submit" className="setup-primary" disabled={busy||(step===3&&!ready)}>{saving?<><span className="meridian-auth-progress" aria-hidden="true"/>Creating property…</>:<>{step===4?<><span className="setup-continue-desktop">Continue to unit naming</span><span className="setup-continue-mobile">Continue</span></>:'Continue'}<SetupIcon name="forward"/></>}</button>
+      </div>}
     </form>
   </OnboardingFrame>
 }
-function VisualBuilder({buildings,setUnitName,disabled}:{buildings:BuildingSetup[];setUnitName:(bi:number,fi:number,position:number,name:string)=>void;disabled:boolean}) {
-  const [selectedBuilding,setSelectedBuilding]=useState(0)
-  const building=buildings[selectedBuilding]
-  const floors=[...(building?.floors??[])].sort((a,b)=>a.floorNumber-b.floorNumber)
-  if(!building)return null
-  function nextId(floorIndex:number,position:number) {
-    if(position+1<floors[floorIndex].unitCount)return `unit-${floors[floorIndex].id}-${position+1}`
-    if(floorIndex+1<floors.length)return `unit-${floors[floorIndex+1].id}-0`
-    return null
-  }
-  return <div className="setup-builder"><div className="setup-field"><label htmlFor="setup-selected-building">Building</label><select id="setup-selected-building" disabled={disabled} value={selectedBuilding} onChange={e=>setSelectedBuilding(Number(e.target.value))}>{buildings.map((b,i)=><option key={b.id} value={i}>{b.name}</option>)}</select></div>
-    <div className="building-visual">{floors.map((floor,fi)=><div className="visual-floor" key={floor.id}><div className="floor-label">{floor.name}</div><div className="unit-row">{floor.units.map((unit,pos)=>{const id=`unit-${floor.id}-${pos}`;return <input key={id} id={id} aria-label={`${floor.name} unit ${pos+1}`} value={unit.name} disabled={disabled} placeholder="Unit" onChange={e=>setUnitName(selectedBuilding,building.floors.findIndex(f=>f.id===floor.id),pos,e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();const next=nextId(fi,pos);if(next)document.getElementById(next)?.focus()}}}/>})}</div></div>)}</div><p className="builder-note">The bottom row is the lowest floor. Name units B01, A12, 204, Shop 1, etc.</p>
-  </div>
-}
-function slugify(value:string) {
+function slugify(value:string,draftId:string) {
   const slug=value.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')
-  return slug||`org-${crypto.randomUUID().slice(0,8)}`
+  return slug||`org-${draftId.slice(0,8)}`
 }
