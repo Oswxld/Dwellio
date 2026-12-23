@@ -1,10 +1,12 @@
 import { useWorkspaceAccess } from '../lib/WorkspaceAccess'
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import apartments from '../assets/dwellio-apartments.svg'
 import type { User } from '@supabase/supabase-js'
 import { useNavigate } from 'react-router-dom'
 
 import {
   getDashboardFinancials,
+  getDashboardMoveOutCount,
   getDashboardProperties,
   getDashboardSummary,
   type DashboardFinancials,
@@ -72,6 +74,8 @@ const quickActions: QuickAction[] = [
 export default function DashboardPage({ user, organizationId }: Props) {
   const navigate = useNavigate()
   const {canCreate,decision} = useWorkspaceAccess()
+  const [noticeCount, setNoticeCount] = useState<number | null>(null)
+  const [noticeLoading, setNoticeLoading] = useState(true)
   const [month, setMonth] = useState(kenyaMonth)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [properties, setProperties] = useState<DashboardProperty[]>([])
@@ -153,11 +157,30 @@ export default function DashboardPage({ user, organizationId }: Props) {
     return () => { alive = false }
   }, [organizationId, month, financeRevision])
 
+  useEffect(() => {
+    let active = true
+    setNoticeCount(null)
+    setNoticeLoading(true)
+    void getDashboardMoveOutCount(organizationId)
+      .then(count=>{if(active)setNoticeCount(count)})
+      .catch(()=>{if(active)setNoticeCount(null)})
+      .finally(()=>{if(active)setNoticeLoading(false)})
+    return ()=>{active=false}
+  }, [organizationId, portfolioRevision])
+
   const occupancy = useMemo(() => (
     summary && Number(summary.unit_count) > 0
-      ? Math.round((Number(summary.occupied_units) / Number(summary.unit_count)) * 100)
+      ? Math.round((Number(summary.occupied_units) / Number(summary.unit_count)) * 1000) / 10
       : 0
   ), [summary])
+
+  const occupancyParts = summary ? [
+    {label:'Occupied',value:summary.occupied_units,color:'#105B4B'},
+    {label:'Vacant',value:summary.vacant_units,color:'#b8c6bf'},
+    {label:'Reserved',value:summary.reserved_units,color:'#F1B661'},
+    {label:'Maintenance',value:summary.maintenance_units,color:'#b86b4d'},
+    {label:'Unavailable',value:summary.unavailable_units,color:'#72818a'},
+  ] : []
 
   const attention = useMemo<Attention[]>(() => {
     if (!summary) return []
@@ -189,10 +212,9 @@ export default function DashboardPage({ user, organizationId }: Props) {
     user.email?.split('@')[0] || 'there'
 
   return (
-    <div className="dashboard-content">
+    <div className="dashboard-content meridian-dashboard">
       <section className="welcome-row">
         <div>
-          <div className="eyebrow">LANDLORD OVERVIEW</div>
           <h1>{greeting()}, {firstName}<span className="heading-dot">.</span></h1>
           <p>Your property portfolio, billing and occupancy at a glance.</p>
         </div>
@@ -245,6 +267,54 @@ export default function DashboardPage({ user, organizationId }: Props) {
         Billing figures are temporarily unavailable: {financeError}
       </div>}
 
+      <div className="dashboard-period">
+        <label className="dashboard-month">Billing month
+          <input type="month" aria-label="Select dashboard billing month" value={month}
+            max={kenyaMonth()} min="2000-01" onChange={e => { if (e.target.value && e.target.value <= kenyaMonth()) setMonth(e.target.value) }}/>
+        </label>
+        <button type="button" className="ghost-button" disabled={loadingMoney} onClick={() => setFinanceRevision(v=>v+1)}>Refresh financials</button>
+      </div>
+      <section className="receipts-hero" aria-label="Rent cash flow summary">
+        <div className="hero-copy">
+          <span className="hero-label">Net rent receipts · {labelMonth(month)}</span>
+          <strong className="hero-amount">{loadingMoney||!financials?'—':money(financials.cash_net)}</strong>
+          <p className="hero-caption">{loadingMoney?'Loading receipts…':!financials?'Receipts unavailable':`Gross ${money(financials.cash_received)} · Reversals ${money(financials.cash_reversed)}`}</p>
+          <p className="hero-caption">Before property expenses</p>
+          {decision?.can_manage && <button type="button" className="hero-link" onClick={()=>navigate('/expenses?month='+month)}>View income and expenses →</button>}
+        </div>
+        <img src={apartments} alt="" aria-hidden="true"/>
+      </section>
+      <div className="overview-pair">
+        <section className="clay-card">
+          <header><h2>Occupancy overview</h2><button type="button" className="ghost-button" onClick={()=>navigate('/properties')}>View properties →</button></header>
+          {loadingPortfolio||!summary?<p>{loadingPortfolio?'Loading occupancy…':'Occupancy unavailable'}</p>:<>
+            <p><strong className="occupancy-value">{occupancy}%</strong> occupied · {number(summary.unit_count)} total units</p>
+            <div className="occupancy-track" aria-hidden="true">
+              {occupancyParts.map(part=><i key={part.label} style={{background:part.color,width:`${summary.unit_count?100*part.value/summary.unit_count:0}%`}}/>)}
+            </div>
+            <div className="occ-legend">{occupancyParts.map(part=><span key={part.label}><i style={{background:part.color}}/>{part.label} <strong>{number(part.value)}</strong></span>)}</div>
+          </>}
+        </section>
+        <section className="clay-card notice-card">
+          <header><div className="notice-title"><span className="material-symbols-outlined" aria-hidden="true">notifications_active</span><h2>{noticeLoading?"Move-out notices":noticeCount===null?"Move-out notices":noticeCount===0?"No pending notices":`${number(noticeCount)} notice${noticeCount===1?"":"s"} to review`}</h2></div></header>
+          <p>{noticeLoading?"Checking move-out notices…":noticeCount===null?"Notice count unavailable. Open the tenant directory to review requests.":noticeCount===0?"No pending move-out requests.":"Review tenant move-out requests and manage upcoming vacancies."}</p>
+          <footer><button type="button" className="ghost-button" onClick={()=>navigate('/tenants')}>Review tenants →</button></footer>
+        </section>
+      </div>
+        <section className="dashboard-card finance-property-card">
+          <div className="card-heading"><div><h2>Properties</h2><p className="mt-1 text-xs text-[#737875]">Invoice collections · {labelMonth(month)} · arrears across all periods today</p></div></div>
+          {loadingMoney ? <p className="finance-empty">Loading property financials…</p> : !financials ? <p className="finance-empty">Property financials are unavailable.</p> :
+            financials.properties.length === 0 ? <p className="finance-empty">No property financial records.</p> :
+            <div className="finance-table-wrap"><table className="finance-table">
+              <thead><tr><th scope="col">Property</th><th scope="col">Net expected</th><th scope="col">Cash allocated</th><th scope="col">Outstanding</th><th scope="col">Collection rate</th><th scope="col">Total arrears</th></tr></thead>
+              <tbody>{financials.properties.map(p=><tr key={p.property_id}>
+                <th scope="row">{p.archived ? <span>{p.property_name} <small>(inactive)</small></span> :
+                  <button type="button" className="finance-property-link" onClick={()=>navigate(`/properties/${p.property_id}`)}>{p.property_name}</button>}</th>
+                <td data-label="Net expected">{money(p.expected)}</td><td data-label="Cash allocated">{money(p.collected)}</td><td data-label="Outstanding">{money(p.outstanding)}</td>
+                <td data-label="Collection rate">{p.collection_rate==null?'—':`${p.collection_rate.toLocaleString('en-KE')}%`}{p.balance_mismatch_count>0&&<small> Review needed</small>}</td><td data-label="Total arrears">{money(p.arrears)}</td>
+              </tr>)}</tbody>
+            </table></div>}
+        </section>
       {attention.length > 0 && (
         <section className="attention-section">
           <div className="section-heading">
@@ -278,15 +348,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
             <h2 className="mt-1 text-lg font-bold text-[#10211c]">Invoice collections · {labelMonth(month)}</h2>
             <p className="mt-1 text-xs text-[#737875]">Finalized invoices for this billing month, using their current balances. Carried-forward arrears are counted only on the original invoice.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex items-center gap-2 text-xs font-semibold text-[#42594d]">
-              Billing month
-              <input type="month" aria-label="Select dashboard billing month" value={month}
-                max={kenyaMonth()} min="2000-01" onChange={e => { if (e.target.value && e.target.value <= kenyaMonth()) setMonth(e.target.value) }}
-                className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-[#10211c]"/>
-            </label>
-            <button type="button" className="ghost-button" disabled={loadingMoney} onClick={() => setFinanceRevision(v=>v+1)}>Refresh financials</button>
-          </div>
+
         </div>
         {financials && financials.balance_mismatch_count > 0 && <div role="alert" className="dashboard-alert" style={{marginTop:12}}>
           {number(financials.balance_mismatch_count)} invoice balance(s) require reconciliation. Collection rates are withheld where the recorded balances differ from the underlying ledger.
@@ -330,41 +392,11 @@ export default function DashboardPage({ user, organizationId }: Props) {
           <div><small>Total outstanding</small><strong>{loadingMoney||!financials?'—':money(financials.total_outstanding)}</strong></div>
           {!!financials?.undated_outstanding && <p className="finance-undated">{money(financials.undated_outstanding)} outstanding has no due date and is excluded from arrears.</p>}
         </div>
-        <section className="dashboard-card finance-property-card">
-          <div className="card-heading"><div><h2>Property performance</h2><p className="mt-1 text-xs text-[#737875]">Selected invoice month · arrears across all periods today</p></div></div>
-          {loadingMoney ? <p className="finance-empty">Loading property financials…</p> : !financials ? <p className="finance-empty">Property financials are unavailable.</p> :
-            financials.properties.length === 0 ? <p className="finance-empty">No property financial records.</p> :
-            <div className="finance-table-wrap"><table className="finance-table">
-              <thead><tr><th scope="col">Property</th><th scope="col">Net expected</th><th scope="col">Cash allocated</th><th scope="col">Outstanding</th><th scope="col">Collection rate</th><th scope="col">Total arrears</th></tr></thead>
-              <tbody>{financials.properties.map(p=><tr key={p.property_id}>
-                <th scope="row">{p.archived ? <span>{p.property_name} <small>(inactive)</small></span> :
-                  <button type="button" className="finance-property-link" onClick={()=>navigate(`/properties/${p.property_id}`)}>{p.property_name}</button>}</th>
-                <td>{money(p.expected)}</td><td>{money(p.collected)}</td><td>{money(p.outstanding)}</td>
-                <td>{p.collection_rate==null?'—':`${p.collection_rate.toLocaleString('en-KE')}%`}{p.balance_mismatch_count>0&&<small> Review needed</small>}</td><td>{money(p.arrears)}</td>
-              </tr>)}</tbody>
-            </table></div>}
-        </section>
+
       </section>
 
-      <div className="dashboard-columns">
-        <section className="dashboard-card occupancy-card">
-          <div className="card-heading">
-            <div><span className="section-kicker">PROPERTY</span><h2>Occupancy overview</h2></div>
-            <button className="ghost-button" type="button" onClick={() => navigate('/properties')}>
-              View properties →
-            </button>
-          </div>
-          <div className="occupancy-body">
-            <div className="occupancy-ring" style={{ '--progress': `${occupancy}%` } as CSSProperties}>
-              <div><strong>{loadingPortfolio||!summary?'—':`${occupancy}%`}</strong><span>occupied</span></div>
-            </div>
-            <div className="occupancy-stats">
-              <StatusRow label="Occupied" value={summary?.occupied_units??0} className="occupied"/>
-              <StatusRow label="Vacant" value={summary?.vacant_units??0} className="vacant"/>
-              <StatusRow label="Reserved" value={summary?.reserved_units??0} className="reserved"/>
-            </div>
-          </div>
-        </section>
+      <div className="dashboard-columns meridian-property-directory">
+
 
         <section className="dashboard-card property-card">
           <div className="card-heading">
@@ -414,11 +446,3 @@ function MetricCard({label,value,sub,icon,muted=false}:{
     <strong>{value}</strong><small>{sub}</small>
   </article>
 }
-function StatusRow({label,value,className}:{
-  label:string;value:number;className:string
-}) {
-  return <div className="status-row">
-    <span><i className={className}/>{label}</span><strong>{number(value)}</strong>
-  </div>
-}
-

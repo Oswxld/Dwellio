@@ -1,0 +1,96 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+:root {
+ --meridian-paper:#FCFDF9; --meridian-bg:#F5F6F1; --meridian-rail:#EEF2EC; --meridian-ink:#122E29;
+ --meridian-muted:#506660; --meridian-primary:#105B4B; --meridian-mint:#D9F1E4; --meridian-amber:#F1B661;
+ --meridian-border:#C8D3CC; --meridian-danger:#AC3437; --meridian-warning:#914709;
+ --meridian-panel-shadow:inset 0 2px 0 #ffffffeb,inset 0 -3px 6px #122e290a,0 9px 24px #1c423517;
+ --meridian-primary-shadow:inset 0 1px 0 #ffffff38,0 3px 0 #093b30,0 6px 14px #105b4b2e;
+}
+.meridian-shell{background:var(--meridian-bg);color:var(--meridian-ink)}
+.meridian-shell .sidebar{width:232px;background:var(--meridian-rail);color:var(--meridian-ink);padding:24px 16px 18px;box-shadow:inset -1px 0 #c8d3ccb3,inset 0 2px #ffffffd9,4px 0 18px #1c42350a;overflow-y:auto;font-family:Inter,system-ui,sans-serif}
+.meridian-shell .brand-word{font:750 24px/1 Manrope,system-ui,sans-serif;color:var(--meridian-ink);letter-spacing:-1.4px}
+.meridian-shell .brand-word span{color:#B56A18}
+.meridian-shell .brand-mark{width:28px;height:28px;object-fit:contain;background:transparent;border-radius:0;box-shadow:none}
+.meridian-shell .sidebar-brand{padding:0 6px;margin-bottom:24px;gap:8px}
+.meridian-shell .workspace-card{background:var(--meridian-paper);border:1px solid #c8d3cc88;box-shadow:var(--meridian-panel-shadow);border-radius:16px;padding:10px;gap:8px;margin:0 0 20px}
+.meridian-shell .workspace-avatar{background:var(--meridian-mint);color:var(--meridian-ink);width:36px;height:36px;font-size:16px;border-radius:10px}
+.meridian-shell .workspace-copy{min-width:0}.meridian-shell .workspace-copy strong{font-size:14px;color:var(--meridian-ink)}.meridian-shell .workspace-copy span{font-size:12px;color:var(--meridian-muted)}
+.meridian-shell .main-nav{gap:4px}.meridian-shell .nav-item{font-size:14px;color:var(--meridian-muted);min-height:44px;padding:10px 12px;border-radius:14px}
+.meridian-shell .nav-item .nav-icon{font-size:20px;line-height:1;width:22px;min-width:22px;color:inherit;background:none}
+.meridian-shell .nav-item.active{color:white;background:var(--meridian-primary);box-shadow:var(--meridian-primary-shadow)}
+.meridian-shell .nav-item:not(.active):hover{background:#e4eae3;color:var(--meridian-ink)}
+.meridian-shell .nav-item .nav-live{display:none}
+.meridian-shell .sidebar-bottom{margin-top:auto;padding-top:16px;border-top:1px solid var(--meridian-border)}
+.meridian-shell .profile-mini{color:var(--meridian-ink);background:transparent;min-height:44px;border:0;padding:8px;gap:8px}
+.meridian-shell .profile-mini strong,.meridian-shell .profile-mini span{color:var(--meridian-muted)}
+.meridian-shell .profile-mini .avatar,.meridian-shell .topbar-avatar{background:var(--meridian-primary);color:white}
+.meridian-shell .dashboard-main{width:calc(100% - 232px);margin-left:232px}
+.meridian-shell .topbar{height:56px;padding:0 32px;justify-content:space-between;background:var(--meridian-bg);backdrop-filter:none;border-color:var(--meridian-border);font:600 14px Inter,system-ui,sans-serif;gap:12px}
+.meridian-shell .meridian-breadcrumb{display:flex;align-items:center;gap:8px;min-width:0;color:var(--meridian-muted)}
+.meridian-shell .meridian-breadcrumb strong{color:var(--meridian-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.meridian-shell .topbar-right{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.meridian-shell .topbar-avatar{width:32px;height:32px;border-radius:50%}
+.meridian-shell .mobile-menu-toggle,.meridian-shell .mobile-nav-close{display:none}
+.meridian-dashboard{width:min(1208px,calc(100% - 64px));padding:24px 0 60px;font:14px/1.5 Inter,system-ui,sans-serif}
+.meridian-dashboard h1,.meridian-dashboard h2,.meridian-dashboard .metric-card strong{font-family:Manrope,system-ui,sans-serif;color:var(--meridian-ink)}
+.meridian-dashboard .welcome-row{margin:0 0 20px;align-items:center}.meridian-dashboard .welcome-row h1{font-size:24px;font-weight:750;letter-spacing:-.35px}
+.meridian-dashboard .welcome-row p{font-size:14px;color:var(--meridian-muted)}
+.meridian-dashboard .quick-add-button{background:var(--meridian-primary);box-shadow:var(--meridian-primary-shadow);color:white;border-radius:14px;min-height:44px}
+.meridian-dashboard .ghost-button{min-height:44px;font-size:13px;font-weight:600;border-radius:14px;background:var(--meridian-paper);color:var(--meridian-primary);border:1px solid var(--meridian-border);padding:8px 12px}
+.meridian-dashboard .receipts-hero{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(120px,280px);align-items:center;gap:16px;padding:24px 32px;background:var(--meridian-primary);color:white;border-radius:24px;overflow:hidden;box-shadow:inset 0 2px 0 #ffffff2e,inset 0 -4px 10px #07231c59,0 9px 24px #105b4b38}
+.receipts-hero .hero-copy{min-width:0}.receipts-hero .hero-label{font-weight:600;color:var(--meridian-mint);font-size:14px}.receipts-hero .hero-amount{font:750 clamp(26px,3vw,36px)/1.3 Manrope,system-ui,sans-serif;letter-spacing:-.6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;display:block;margin:5px 0}
+.receipts-hero .hero-caption{font-size:13px;color:var(--meridian-mint);margin-top:6px}.receipts-hero img{width:100%;max-width:280px;justify-self:end;height:auto}
+.receipts-hero .hero-link{color:white;font-weight:600;text-decoration:underline;text-underline-offset:4px;min-height:44px;text-align:left;display:inline-flex;align-items:center}
+.meridian-dashboard .overview-pair{display:grid;grid-template-columns:7fr 5fr;gap:24px;margin:24px 0}
+.meridian-dashboard .clay-card,.meridian-dashboard .dashboard-card,.meridian-dashboard .metric-card{background:var(--meridian-paper);border:1px solid #c8d3cc88;box-shadow:var(--meridian-panel-shadow);border-radius:24px}
+.meridian-dashboard .clay-card{padding:22px;min-width:0}
+.meridian-dashboard .clay-card header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.meridian-dashboard .clay-card h2{font-size:16px;font-weight:750}.meridian-dashboard .clay-card p{font-size:14px;color:var(--meridian-muted);margin-top:6px}
+.occupancy-track{height:12px;border-radius:99px;background:#d8e0d8;box-shadow:inset 0 2px 3px #122e2918;display:flex;overflow:hidden;margin:14px 0 12px}
+.occupancy-track i{height:100%}.occ-legend{display:flex;gap:8px 18px;flex-wrap:wrap;font-size:12px;color:var(--meridian-muted)}.occ-legend span{display:flex;align-items:center;gap:5px}.occ-legend i{width:8px;height:8px;border-radius:3px}
+.meridian-dashboard .notice-card .notice-title{display:flex;gap:8px;align-items:center}.notice-title .material-symbols-outlined{color:var(--meridian-warning);font-size:20px}
+.meridian-dashboard .notice-card footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.meridian-dashboard .finance-property-card{margin:0 0 24px;overflow:hidden}.meridian-dashboard .card-heading{padding:18px 20px;border-bottom:1px solid var(--meridian-border)}.meridian-dashboard .card-heading h2{font-size:16px}
+.meridian-dashboard .finance-table{font-size:13px}.meridian-dashboard .finance-table th,.meridian-dashboard .finance-table td{padding:14px 10px}.meridian-dashboard .finance-table-wrap{padding:0 14px}
+.meridian-dashboard .metric-card{padding:18px;min-width:0}.meridian-dashboard .metric-card strong{font-size:clamp(16px,1.65vw,24px);overflow-wrap:anywhere}.meridian-dashboard .metric-card small{font-size:12px;color:var(--meridian-muted);line-height:1.5}.meridian-dashboard .metric-top span{font-size:13px;color:var(--meridian-muted)}
+.meridian-dashboard .attention-card{background:var(--meridian-paper);border-radius:16px}.meridian-dashboard .finance-breakdown{margin:12px 0;background:var(--meridian-rail);font-size:13px}
+.meridian-shell :is(button,a,input,select):focus-visible{outline:2px solid #256baf;outline-offset:3px}
+@media(max-width:1023px){
+ .meridian-shell .sidebar{transform:translateX(-100%);width:min(326px,90vw);z-index:50;transition:transform 220ms cubic-bezier(.2,0,0,1)}
+ .meridian-shell .sidebar.mobile-open{transform:translateX(0)}
+ .meridian-shell .dashboard-main{margin-left:0;width:100%}
+ .meridian-shell .mobile-menu-toggle,.meridian-shell .mobile-nav-close{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:8px 10px;color:var(--meridian-ink);background:var(--meridian-rail);border-radius:14px;font-size:13px;font-weight:600;border:1px solid var(--meridian-border)}
+ .meridian-shell .mobile-nav-close{margin-left:auto}
+ .meridian-shell .mobile-nav-backdrop{display:block;position:fixed;inset:0;background:#122e2977;z-index:49;border:0}
+ .meridian-shell .topbar{padding:0 16px}.meridian-shell .mobile-brand{display:flex;margin:0;align-items:center;gap:4px}.meridian-shell .mobile-brand .brand-word{font-size:20px}
+}
+@media(max-width:640px){
+ .meridian-shell .topbar{height:auto;min-height:56px;gap:6px}.meridian-shell .topbar-right .meridian-name,.meridian-shell .meridian-breadcrumb .workspace-word,.meridian-shell .meridian-breadcrumb .breadcrumb-slash{display:none}
+ .meridian-shell .meridian-breadcrumb{flex:1;justify-content:center;text-align:center;font-size:12px}.meridian-shell .mobile-brand{display:none}
+ .meridian-dashboard{width:calc(100% - 32px);padding:18px 0 48px}
+ .meridian-dashboard .welcome-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.meridian-dashboard .welcome-row h1{font-size:24px}
+ .meridian-dashboard .welcome-row p,.meridian-dashboard .date-pill{display:none}
+ .meridian-dashboard .receipts-hero{padding:18px 16px;grid-template-columns:minmax(0,1fr) 92px;gap:5px;min-height:140px}
+ .meridian-dashboard .receipts-hero .hero-label{font-size:12px}.meridian-dashboard .hero-amount{font-size:25px;letter-spacing:-.5px}.meridian-dashboard .hero-caption{font-size:11px}.receipts-hero .hero-link{font-size:12px}
+ .meridian-dashboard .overview-pair{grid-template-columns:1fr;gap:12px;margin:14px 0}.meridian-dashboard .clay-card{padding:16px}
+ .meridian-dashboard .notice-card footer{margin-top:8px}.meridian-dashboard .metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .meridian-dashboard .finance-table{white-space:normal;text-align:left}.meridian-dashboard .finance-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+ .meridian-dashboard .finance-table,.meridian-dashboard .finance-table tbody{display:block;width:100%}
+ .meridian-dashboard .finance-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--meridian-border)}
+ .meridian-dashboard .finance-table :is(th,td){display:block;padding:3px 0;border:0;overflow-wrap:anywhere}.meridian-dashboard .finance-table th{grid-column:1/-1}
+ .meridian-dashboard .finance-table td:before{content:attr(data-label);display:block;color:var(--meridian-muted);font-size:11px}
+ .meridian-dashboard .metric-card{padding:14px}.meridian-dashboard .card-heading{padding:14px 16px}
+}
+@media(prefers-reduced-motion:reduce){.meridian-shell .sidebar{transition:none}}
+.meridian-dashboard .dashboard-period{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.dashboard-month{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--meridian-muted)}
+.dashboard-month input{background:var(--meridian-paper);color:var(--meridian-ink);padding:8px 10px;min-height:44px;border:1px solid var(--meridian-border);border-radius:14px}
+.meridian-dashboard .occupancy-value{font:750 24px Manrope,system-ui,sans-serif;color:var(--meridian-ink)}
+.meridian-dashboard .meridian-property-directory{grid-template-columns:1fr;margin-top:20px}
+.meridian-shell .profile-mini:hover{background:#e4eae3}.meridian-shell .workspace-label{color:var(--meridian-muted)}
+.meridian-shell .sidebar .brand-word span{color:#B56A18}
+.meridian-dashboard .attention-section{margin-bottom:24px}
+@media(max-width:1023px){.meridian-shell .sidebar:not(.mobile-open){visibility:hidden}.meridian-shell .sidebar.mobile-open{visibility:visible}}
+@media(max-width:640px){.meridian-dashboard .dashboard-period{justify-content:space-between}.meridian-dashboard .dashboard-period .ghost-button{padding:8px;font-size:12px}.meridian-dashboard .finance-table th:first-child{max-width:none;min-width:0}.meridian-shell .topbar .mobile-menu-toggle{margin:0;flex-shrink:0;width:auto}}
+.meridian-mobile-word{display:none}
+@media(max-width:640px){.meridian-shell .meridian-mobile-word{display:inline;font:750 18px Manrope,system-ui,sans-serif;color:var(--meridian-ink);letter-spacing:-.8px;flex-shrink:0}.meridian-mobile-word span{color:#B56A18}.meridian-shell .meridian-breadcrumb{justify-content:flex-start;gap:7px}.meridian-shell .meridian-breadcrumb strong{border-left:1px solid var(--meridian-border);padding-left:7px}.meridian-shell .topbar-right{display:none}.meridian-shell .mobile-menu-toggle{order:2}}

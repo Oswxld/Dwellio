@@ -12,6 +12,17 @@ export async function getDashboardSummary(organizationId: string): Promise<Dashb
   return data as DashboardSummary
 }
 
+/** Count pending notices only for leases belonging to the current workspace. */
+export async function getDashboardMoveOutCount(organizationId: string): Promise<number> {
+  const { count, error } = await supabase.from('move_out_requests')
+    .select('id, leases!inner(organization_id, deleted_at)', { count: 'exact', head: true })
+    .eq('leases.organization_id', organizationId)
+    .is('leases.deleted_at', null)
+    .eq('status', 'pending')
+  if (error || count === null) throw error ?? new Error('Notice count unavailable')
+  return count
+}
+
 export async function getDashboardProperties(organizationId: string): Promise<DashboardProperty[]> {
   const { data, error } = await supabase
     .from('properties')

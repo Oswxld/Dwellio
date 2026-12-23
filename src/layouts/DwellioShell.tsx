@@ -3,17 +3,18 @@ import { Suspense, useEffect, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
+import mark from '../assets/dwellio-mark.svg'
 import PageSkeleton from '../components/loading/PageSkeleton'
 
 type Props = { user: User; organizationId: string }
 const navItems = [
-  { label: 'Dashboard', icon: '⌂', href: '/' },
-  { label: 'Properties', icon: '▦', href: '/properties' },
-  { label: 'Tenants', icon: '♙', href: '/tenants' },
-  { label: 'Billing', icon: '◈', href: '/billing' },
-  { label: 'Expenses', icon: '↘', href: '/expenses' },
-  { label: 'Dwellio usage', icon: '↗', href: '/settings/usage' },
-  { label: 'Subscription', icon: '◷', href: '/settings/subscription' },
+  { label: 'Dashboard', icon: 'dashboard', href: '/' },
+  { label: 'Properties', icon: 'apartment', href: '/properties' },
+  { label: 'Tenants', icon: 'group', href: '/tenants' },
+  { label: 'Billing', icon: 'receipt_long', href: '/billing' },
+  { label: 'Expenses', icon: 'account_balance_wallet', href: '/expenses' },
+  { label: 'Dwellio usage', icon: 'data_usage', href: '/settings/usage' },
+  { label: 'Subscription', icon: 'verified', href: '/settings/subscription' },
 ] as const
 
 export default function DwellioShell({user, organizationId}: Props) {
@@ -50,19 +51,26 @@ export default function DwellioShell({user, organizationId}: Props) {
     setMobileOpen(false)
   }, [location.pathname, location.search])
 
+  useEffect(() => {
+    if (!mobileOpen) return
+    const handler = (event: KeyboardEvent) => { if (event.key === 'Escape') setMobileOpen(false) }
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  }, [mobileOpen])
+
   function go(href: string) {
     setMobileOpen(false)
     navigate(href)
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell meridian-shell">
       {mobileOpen && <button
         type="button" aria-label="Close navigation"
         className="mobile-nav-backdrop" onClick={() => setMobileOpen(false)}/>}
-      <aside className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
+      <aside id="workspace-navigation" className={`sidebar ${mobileOpen ? 'mobile-open' : ''}`}>
         <div className="sidebar-brand">
-          <div className="brand-mark">d</div>
+          <img className="brand-mark" src={mark} alt=""/>
           <div className="brand-word">dwellio<span>.</span></div>
           <button type="button" className="mobile-nav-close"
             aria-label="Close menu" onClick={() => setMobileOpen(false)}>×</button>
@@ -81,8 +89,9 @@ export default function DwellioShell({user, organizationId}: Props) {
           {navItems.filter(item => item.href !== '/expenses' || decision?.can_manage).map(item => (
             <button type="button" key={item.label}
               className={`nav-item ${activeNav === item.label ? 'active' : ''}`}
+              aria-current={activeNav === item.label ? "page" : undefined}
               onClick={() => go(item.href)}>
-              <span className="nav-icon">{item.icon}</span>
+              <span aria-hidden="true" className="material-symbols-outlined nav-icon">{item.icon}</span>
               <span>{item.label}</span>
               {activeNav === item.label && <span className="nav-live"/>}
             </button>
@@ -91,8 +100,8 @@ export default function DwellioShell({user, organizationId}: Props) {
 
         <div className="sidebar-bottom">
           <button className={`nav-item ${activeNav === 'Payment Settings'?'active':''}`}
-            type="button" onClick={() => go('/settings/payments')}>
-            <span className="nav-icon">⚙</span><span>Payment Settings</span>
+            type="button" aria-current={activeNav === "Payment Settings" ? "page" : undefined} onClick={() => go('/settings/payments')}>
+            <span aria-hidden="true" className="material-symbols-outlined nav-icon">payments</span><span>Payment Settings</span>
           </button>
           <button type="button" className="profile-mini"
             onClick={() => void supabase.auth.signOut()}>
@@ -107,12 +116,13 @@ export default function DwellioShell({user, organizationId}: Props) {
         <header className="topbar">
           <button className="mobile-menu-toggle" type="button"
             aria-label="Open navigation" aria-expanded={mobileOpen}
-            onClick={() => setMobileOpen(true)}>☰</button>
-          <div className="mobile-brand">
-            <span className="brand-word">dwellio<span>.</span></span>
+            aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><span className="material-symbols-outlined" aria-hidden="true">menu</span> Menu</button>
+          <div className="meridian-breadcrumb">
+            <span className="meridian-mobile-word">dwellio<span>.</span></span>
+            <span className="workspace-word">Workspace</span><span className="breadcrumb-slash">/</span>
+            <strong>{organizationName}</strong><span className="breadcrumb-slash">/</span><span className="workspace-word">{activeNav}</span>
           </div>
-          <span className="topbar-page-label">{activeNav}</span>
-          <div className="topbar-right">
+          <div className="topbar-right"><span className="meridian-name">{firstName}</span>
             <div className="topbar-avatar" aria-label={`Signed in as ${firstName}`}>
               {firstName[0]?.toUpperCase() ?? 'D'}
             </div>

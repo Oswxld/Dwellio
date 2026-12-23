@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="280" height="148" viewBox="0 0 280 148" fill="none" aria-label="Miniature illustration of two stepped apartment blocks with verandas and a terracotta water tank">
+                  <!-- Soft ground shadow cast down-right -->
+                  <ellipse cx="152" cy="138" rx="112" ry="8" fill="#093B30" opacity="0.55"></ellipse>
+
+                  <!-- Back Taller Stepped Block (lit from upper left) -->
+                  <rect x="44" y="34" width="96" height="102" rx="6" fill="#E4EAE3"></rect>
+                  <!-- Right shaded side of back block -->
+                  <rect x="116" y="34" width="24" height="102" rx="4" fill="#B8C7BE"></rect>
+                  <!-- Upper-left highlight rim -->
+                  <path d="M44 40C44 36.6863 46.6863 34 50 34H116V37H44V40Z" fill="#FCFDF9"></path>
+
+                  <!-- Terracotta Water Tank on upper roof plinth -->
+                  <rect x="66" y="26" width="28" height="8" rx="2" fill="#506660"></rect>
+                  <rect x="68" y="8" width="24" height="18" rx="4" fill="#C86D51"></rect>
+                  <rect x="83" y="8" width="9" height="18" rx="3" fill="#A55239"></rect>
+                  <ellipse cx="80" cy="8" rx="12" ry="3" fill="#D98266"></ellipse>
+
+                  <!-- Verandas on Back Block -->
+                  <rect x="52" y="54" width="54" height="10" rx="2" fill="#122E29" opacity="0.22"></rect>
+                  <rect x="50" y="61" width="58" height="4" rx="1.5" fill="#FCFDF9"></rect>
+                  <rect x="52" y="80" width="54" height="10" rx="2" fill="#122E29" opacity="0.22"></rect>
+                  <rect x="50" y="87" width="58" height="4" rx="1.5" fill="#FCFDF9"></rect>
+
+                  <!-- Front Lower Stepped Block (overlapping right) -->
+                  <rect x="128" y="62" width="108" height="74" rx="6" fill="#F5F6F1"></rect>
+                  <rect x="208" y="62" width="28" height="74" rx="4" fill="#C8D3CC"></rect>
+                  <path d="M128 68C128 64.6863 130.686 62 134 62H208V65H128V68Z" fill="#FFFFFF"></path>
+
+                  <!-- Verandas on Front Block -->
+                  <rect x="140" y="78" width="56" height="11" rx="2" fill="#105B4B" opacity="0.2"></rect>
+                  <rect x="138" y="86" width="60" height="4" rx="1.5" fill="#FCFDF9"></rect>
+                  <!-- Rounded Arch Doorway Cutout (Meridian motif) -->
+                  <path d="M158 136V113C158 107.477 162.477 103 168 103C173.523 103 178 107.477 178 113V136H158Z" fill="#105B4B"></path>
+                  <!-- Warm Ochre Window Accent -->
+                  <rect x="188" y="106" width="10" height="12" rx="2" fill="#F1B661"></rect>
+                </svg>

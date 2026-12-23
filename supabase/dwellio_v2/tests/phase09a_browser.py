@@ -21,6 +21,13 @@ def mock(route):
     if req.method == 'OPTIONS': return reply(route,{})
     if '/rest/v1/rpc/get_landlord_dashboard_summary' in req.url:
         return reply(route,{'organization_id':org,'organization_name':'Fixture','property_count':1,'building_count':1,'floor_count':1,'unit_count':4,'occupied_units':3,'vacant_units':1,'reserved_units':0,'maintenance_units':0,'unavailable_units':0,'staff_count':1})
+    if '/rest/v1/rpc/dwellio_v2_workspace_access' in req.url:
+        return reply(route,{'organization_id':org,'state':'active','can_manage':True,'can_create':True,'pause_on':None})
+    if '/rest/v1/organizations?' in req.url:
+        return reply(route,{'name':'Fixture Management'})
+    if '/rest/v1/move_out_requests?' in req.url:
+        assert req.method == 'HEAD' and 'leases.organization_id=eq.'+org in req.url
+        return route.fulfill(status=200,headers={'Access-Control-Allow-Origin':base,'Access-Control-Expose-Headers':'content-range','Content-Range':'0-0/1'},body='')
     if '/rest/v1/properties?' in req.url:
         return reply(route,[{'id':prop,'name':'Fixture Plaza','address':'Fixture address','city':'Nairobi','county':'Nairobi'}])
     if '/functions/v1/dwellio-payment-settings' in req.url:
@@ -40,8 +47,8 @@ entry=root/'phase09a-fixture.tsx'
 assert not html.exists() and not entry.exists()
 server=None
 try:
-    html.write_text('<div id="root"></div><script type="module" src="/phase09a-fixture.tsx"></script>')
-    entry.write_text("import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import DashboardPage from './src/pages/DashboardPage';import './src/styles/global.css';createRoot(document.getElementById('root')!).render(<MemoryRouter><DashboardPage user={"+json.dumps(user)+"} organizationId='"+org+"'/></MemoryRouter>);")
+    html.write_text('<meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/phase09a-fixture.tsx"></script>')
+    entry.write_text("import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter,Routes,Route}from'react-router-dom';import DwellioShell from './src/layouts/DwellioShell';import{WorkspaceAccessProvider}from'./src/lib/WorkspaceAccess';import DashboardPage from './src/pages/DashboardPage';import './src/styles/global.css';import './src/styles/meridian.css';createRoot(document.getElementById('root')!).render(<MemoryRouter><WorkspaceAccessProvider organizationId='"+org+"'><Routes><Route element={<DwellioShell user={"+json.dumps(user)+"} organizationId='"+org+"'/>}><Route index element={<DashboardPage user={"+json.dumps(user)+"} organizationId='"+org+"'/>}/><Route path='/tenants' element={<h1>Tenant fixture</h1>}/></Route></Routes></WorkspaceAccessProvider></MemoryRouter>);")
     env=dict(os.environ,VITE_SUPABASE_URL='https://fixture.supabase.example',VITE_SUPABASE_ANON_KEY='fixture-public-key')
     server=subprocess.Popen(['npm','run','dev','--','--host','127.0.0.1','--port','4189','--strictPort'],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     for _ in range(60):
@@ -61,8 +68,17 @@ try:
         expect(page.locator('.metric-card').filter(has_text='Net cash').get_by_text('KSh -400.00',exact=True)).to_be_visible()
         expect(page.get_by_role('table').get_by_role('row').nth(1)).to_contain_text('8%')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        expect(page.get_by_role('heading',name='1 notice to review')).to_be_visible()
+        expect(page.locator('.hero-amount')).to_have_text('KSh -400.00')
+        expect(page.locator('.occupancy-value')).to_have_text('75%')
+        page.get_by_role('button',name='Open navigation').click()
+        expect(page.get_by_role('navigation')).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(page.get_by_role('navigation')).not_to_be_visible()
         page.set_viewport_size({'width':1280,'height':900})
-        expect(page.get_by_role('heading',name='Property performance')).to_be_visible()
+        expect(page.get_by_role('navigation')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        expect(page.get_by_role('heading',name='Properties',exact=True)).to_be_visible()
         page.get_by_label('Select dashboard billing month').fill('2025-12')
         expect(page.get_by_role('heading',name='Invoice collections · December 2025')).to_be_visible()
         expect(page.get_by_role('table')).to_be_visible()
