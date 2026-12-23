@@ -12,6 +12,7 @@ type Dependencies={
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
  subscriptionInvoiceEnabled?:boolean;
+ subscriptionLookup?:(id:string)=>Promise<StkTransaction>;
  subscriptionTransport?:Pick<PalPlussClient,"mode"|"initiateSubscription">;
  rentReversalsEnabled?:boolean;
  exceptionEnabled?:boolean;
@@ -66,10 +67,23 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
    }
-   if(b.action==="subscription_checkout_view"||b.action==="subscription_pay"){
+   if(b.action==="subscription_checkout_view"||b.action==="subscription_pay"||b.action==="subscription_recheck"){
     const enabled=deps.subscriptionInvoiceEnabled===true&&deps.subscriptionTransport?.mode==="live";
     const org=requiredId(b.organization_id);
-    if(b.action==="subscription_pay"){
+    if(b.action==="subscription_recheck"){
+     if(!deps.subscriptionLookup)throw new HttpError(503,"Payment verification unavailable.");
+     if(Object.keys(b).some(k=>!["action","organization_id","attempt_id"].includes(k)))throw new HttpError(400,"Invalid payment check.");
+     const work=await call("subscription_recheck_work",{p_org:org,p_attempt:requiredId(b.attempt_id)});
+     if(work!==null){
+      const w=object(work),id=identifier(w.transaction_id);
+      if(typeof w.event_id!=="string"||!/^[A-Za-z0-9._:-]{1,160}$/.test(w.event_id))throw Error("Invalid inbox reference");
+      try{
+       const tx=await deps.subscriptionLookup(id);
+       if(tx.mode!=="live"||tx.id!==id)throw Error("Invalid transaction");
+       await deps.rpc("subscription_settle_event",{p_event_id:w.event_id,p_query:tx});
+      }catch{throw new HttpError(503,"Verification is delayed. Refresh to check the status before paying again.")}
+     }
+    }else if(b.action==="subscription_pay"){
      if(!enabled||!deps.subscriptionTransport)throw new HttpError(503,"M-Pesa checkout is unavailable.");
      if(Object.keys(b).some(k=>!["action","organization_id","invoice_id","phone","request_key","expected_due","confirmed"].includes(k))
       ||b.confirmed!==true||typeof b.phone!=="string"||typeof b.expected_due!=="number"
@@ -95,6 +109,8 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     const checkout=catalog.checkout==null?null:object(catalog.checkout);
     return reply(200,{catalog:{...catalog,invoice_enabled:deps.subscriptionInvoiceEnabled===true&&catalog.invoice_enabled===true,
      can_issue_initial_invoice:deps.subscriptionInvoiceEnabled===true&&catalog.can_issue_initial_invoice===true,
+     can_renew:deps.subscriptionInvoiceEnabled===true&&catalog.can_renew===true,
+     can_recheck:!!deps.subscriptionLookup&&catalog.can_recheck===true,
      checkout:checkout&&!enabled&&(checkout.state==="ready"||checkout.state==="retry")?{...checkout,state:"disabled"}:checkout}});
    }
    if(b.action==="subscription_catalog"){
@@ -103,13 +119,14 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     return reply(200,{catalog:{...catalog,invoice_enabled:deps.subscriptionInvoiceEnabled===true&&catalog.invoice_enabled===true,
       can_issue_initial_invoice:deps.subscriptionInvoiceEnabled===true&&catalog.can_issue_initial_invoice===true}});
    }
-   if(b.action==="subscription_issue_initial"){
+   if(b.action==="subscription_issue_initial"||b.action==="subscription_renew"){
+    const renew=b.action==="subscription_renew";
     if(!deps.subscriptionInvoiceEnabled)throw new HttpError(503,"Subscription invoicing is disabled");
-    if(Object.keys(b).some(k=>!["action","organization_id","plan_version_id","expected_start","confirmed"].includes(k))
+    if(Object.keys(b).some(k=>!["action","organization_id","plan_version_id","expected_start","confirmed",...(renew?["previous_invoice_id"]:[])].includes(k))
      ||b.confirmed!==true||typeof b.expected_start!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(b.expected_start)
      ||!Number.isFinite(Date.parse(b.expected_start))||new Date(b.expected_start).toISOString().slice(0,10)!==b.expected_start)
       throw new HttpError(400,"Confirm the selected subscription plan and billing dates");
-    return reply(200,{invoice:await call("subscription_issue_initial",{p_org:requiredId(b.organization_id),p_plan:requiredId(b.plan_version_id),p_expected_start:b.expected_start})});
+    return reply(200,{invoice:await call(b.action,{...(renew?{p_previous:requiredId(b.previous_invoice_id)}:{}),p_org:requiredId(b.organization_id),p_plan:requiredId(b.plan_version_id),p_expected_start:b.expected_start})});
    }
    if(b.action==="subscription_account"){
     if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription request");

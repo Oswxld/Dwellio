@@ -237,3 +237,63 @@ Deno.test("uncertain transport and lost outcome write retain blocking payment st
  check((await g.pay()).status===503);check((await (await g.view()).json()).catalog.checkout.state==="pending")
  await g.pay();check(g.sent()===1)
 });
+
+function periodFixture(opts:{disabled?:boolean;noWork?:boolean;mismatch?:boolean}={}){
+ const calls:string[]=[]
+ const handler=createPaymentSettingsHandler({
+  origins:new Set(),authenticate:async()=>actor,subscriptionInvoiceEnabled:!opts.disabled,
+  subscriptionLookup:opts.disabled?undefined:async id=>{
+   calls.push("lookup");check(id===channel)
+   return {id:opts.mismatch?account:id,providerAccountId:account,channelId:channel,status:"SUCCESS",amount:500,
+    currency:"KES",phone:"254712345678",reference:"MS123456789A",type:"STK",receipt:"PRIVATE",resultCode:"0",
+    providerRequestId:null,providerCheckoutId:null,mode:"live"}
+  },
+  rpc:async(name,args)=>{
+   calls.push(name)
+   if(name==="subscription_settle_event"){
+    check(args.p_event_id==="evt-signed"&&Object.keys(args).length===2)
+    return {outcome:"confirmed"}
+   }
+   check(args.p_actor_id===actor&&args.p_org===account)
+   if(name==="subscription_recheck_work"){
+    check(args.p_attempt===route)
+    return opts.noWork?null:{event_id:"evt-signed",transaction_id:channel}
+   }
+   if(name==="subscription_checkout_view")return {organization_id:account,can_renew:true,can_recheck:true,checkout:null}
+   check(name==="subscription_renew"&&args.p_previous===route&&args.p_plan===channel&&args.p_expected_start==="2026-12-23")
+   return {invoice_id:actor,already_issued:false}
+  }
+ })
+ const send=(action:string,body:Record<string,unknown>)=>handler(new Request("https://fixture.example/api",{
+  method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer fixture"},
+  body:JSON.stringify({action,organization_id:account,...body})}))
+ return {calls,send}
+}
+Deno.test("renewal requires confirmation, prior invoice and exact date and excludes price overrides",async()=>{
+ const f=periodFixture(),base={plan_version_id:channel,expected_start:"2026-12-23",previous_invoice_id:route,confirmed:true}
+ for(const extra of [{confirmed:false},{previous_invoice_id:undefined},{expected_start:"2026-02-30"},{amount:1},{actor_id:account}]){
+  check((await f.send("subscription_renew",{...base,...extra})).status===400)
+ }
+ check((await f.send("subscription_issue_initial",base)).status===400)
+ check((await f.send("subscription_renew",base)).status===200&&f.calls.join()==="subscription_renew")
+ const off=periodFixture({disabled:true})
+ check((await off.send("subscription_renew",base)).status===503)
+ check((await off.send("subscription_recheck",{attempt_id:route})).status===503)
+ const v=await (await off.send("subscription_checkout_view",{})).json()
+ check(!v.catalog.can_renew&&!v.catalog.can_recheck)
+})
+Deno.test("manual recovery uses only the signed inbox reference, never a client transaction or STK POST",async()=>{
+ const f=periodFixture(),b={attempt_id:route}
+ for(const extra of [{transaction_id:channel},{event_id:"fake"},{phone:"0712345678"},{receipt:"fake"}]){
+  check((await f.send("subscription_recheck",{...b,...extra})).status===400)
+ }
+ const res=await f.send("subscription_recheck",b)
+ check(res.status===200&&!/PRIVATE|evt-signed|254712345678/.test(await res.text()))
+ check(f.calls.join()==="subscription_recheck_work,lookup,subscription_settle_event,subscription_checkout_view")
+})
+Deno.test("a missing signed event skips lookup and a mismatched response cannot settle",async()=>{
+ const f=periodFixture({noWork:true}),b={attempt_id:route}
+ check((await f.send("subscription_recheck",b)).status===200&&f.calls.join()==="subscription_recheck_work,subscription_checkout_view")
+ const bad=periodFixture({mismatch:true})
+ check((await bad.send("subscription_recheck",b)).status===503&&bad.calls.join()==="subscription_recheck_work,lookup")
+})

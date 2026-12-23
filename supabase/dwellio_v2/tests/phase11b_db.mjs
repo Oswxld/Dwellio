@@ -184,6 +184,10 @@ try{
    assert.equal((await view()).checkout.state,'review')
    await reject(()=>start(804),'PT409')
   })
+  if(process.argv.includes('--renewal')){
+   const {renewalCases}=await import('./phase12a_cases.mjs')
+   await renewalCases({db,read,id,q,invoke,core,rpc,role,test,reject,today,plan,fp,first,view,response})
+  }
  }
  console.log('TOTAL',passed,'PASSED')
 }catch(e){console.error(e.message,e.code,e.detail,e.where,e.stack);process.exitCode=1}finally{await db.close()}

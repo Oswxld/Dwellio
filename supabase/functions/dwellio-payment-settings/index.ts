@@ -12,7 +12,7 @@ const recoveryClient=recoveryEnabled?new PalPlussClient(Deno.env.get("PALPLUSS_A
 if(recoveryClient&&recoveryClient.mode!=="live")throw Error("Recovery requires a live PalPluss key");
 // A broken subscription configuration must never interrupt rent operations.
 function subscriptionTransport(){
- if(Deno.env.get("DWELLIO_SUBSCRIPTION_PAYMENT_ENABLED")!=="true")return;
+ if(Deno.env.get("DWELLIO_SUBSCRIPTION_PAYMENT_ENABLED")!=="true"&&Deno.env.get("DWELLIO_SUBSCRIPTION_RECOVERY_ENABLED")!=="true")return;
  const callback=Deno.env.get("MERIDIAN_PALPLUSS_CALLBACK_URL");
  if(!callback||callback!==url+"/functions/v1/dwellio-subscription-webhook"||!Deno.env.get("MERIDIAN_PALPLUSS_WEBHOOK_SECRET"))return;
  try{
@@ -20,8 +20,10 @@ function subscriptionTransport(){
   if(client.mode==="live")return client;
  }catch{console.error("Meridian subscription checkout configuration unavailable")}
 }
+const meridian=subscriptionTransport();
 Deno.serve(createPaymentSettingsHandler({
- subscriptionTransport:subscriptionTransport(),
+ subscriptionTransport:Deno.env.get("DWELLIO_SUBSCRIPTION_PAYMENT_ENABLED")==="true"?meridian:undefined,
+ subscriptionLookup:meridian&&Deno.env.get("DWELLIO_SUBSCRIPTION_RECOVERY_ENABLED")==="true"?id=>meridian.getTransaction(id):undefined,
  exceptionEnabled:Deno.env.get("PALPLUSS_EXCEPTION_RECOVERY_ENABLED")==="true",
  recovery:recoveryClient?{getTransaction:id=>recoveryClient.getTransaction(id)}:undefined,
  origins:allowed,provider:enabled?new ChannelClient(Deno.env.get("PALPLUSS_API_KEY")??""):undefined,
@@ -39,6 +41,7 @@ Deno.serve(createPaymentSettingsHandler({
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
    if(name==="landlord_tenant_statement"&&[400,401,403,404].includes(status))throw new HttpError(status,status===400?"Invalid statement period or page":status===404?"Tenant not found":"Statement access denied");
+   if(name==="subscription_recheck_work"&&status===429)throw new HttpError(429,"Wait a minute before checking this payment again.");
    if(name==="subscription_start_checkout"&&[400,401,403,404,409,429,503].includes(status))
     throw new HttpError(status,status===429?"Too many payment requests. Wait ten minutes.":status===409?"Payment details changed. Refresh to check the invoice.":status===503?"M-Pesa checkout is unavailable.":"Unable to start payment for this invoice.");
    if(name.startsWith("subscription_")&&[400,401,403,404,409,503].includes(status))throw new HttpError(status,status===409?"Subscription plan or billing period changed. Refresh your account.":status===503?"Subscription invoicing is disabled":status===400?"Invalid subscription request":"Subscription account access denied");
