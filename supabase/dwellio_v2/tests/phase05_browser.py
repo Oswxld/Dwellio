@@ -51,8 +51,10 @@ with sync_playwright() as p:
  page.on('pageerror',lambda e: state['errors'].append(str(e)))
  page.on('dialog',lambda d:d.accept())
  page.goto(BASE+'/tenant/login')
- expect(page.get_by_role('heading',name='Welcome home.')).to_be_visible()
+ expect(page.get_by_role('heading',name='Enter organisation code')).to_be_visible()
  page.get_by_label('Organization code').fill('fixture-org')
+ page.get_by_role('button',name='Continue to tenant portal').click()
+ expect(page.get_by_role('heading',name='Welcome home.')).to_be_visible()
  page.get_by_label('Username').fill('james')
  page.get_by_label('Password or PIN',exact=True).fill('temporary-fixture')
  page.get_by_role('button',name='Sign in',exact=True).click()
@@ -86,9 +88,10 @@ with sync_playwright() as p:
  expect(page.get_by_text('Not provided',exact=True)).to_be_visible()
  expect(page.get_by_role('button',name='Change password or PIN')).to_be_visible()
  page.get_by_role('button',name='Sign out',exact=True).click()
- expect(page.get_by_role('heading',name='Welcome home.')).to_be_visible()
+ expect(page.get_by_role('heading',name='Enter organisation code')).to_be_visible()
  assert page.evaluate("sessionStorage.getItem('dwellio.tenant.session.v2')") is None
  assert not state['errors'],state['errors']
  print('PASS mobile browser: login, initial PIN change, lease acceptance, move-out request, invoice list/detail, reload, profile, logout')
  print('Managed API actions:',','.join(state['calls']))
  browser.close()
+

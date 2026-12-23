@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom'
 
 import './styles/global.css'
 import './styles/meridian.css'
+import './styles/meridian-auth.css'
 import App from './App'
 
 createRoot(document.getElementById('root')!).render(

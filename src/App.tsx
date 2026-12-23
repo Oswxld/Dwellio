@@ -27,6 +27,7 @@ import DwellioShell
 import ManagedTenantGate from './features/tenant/ManagedTenantGate'
 
 import AuthPage from './pages/AuthPage'
+import { AuthRestoring } from './components/auth/MeridianAuth'
 import PaymentOperationsPage from './pages/PaymentOperationsPage'
 import OnboardingPage from './pages/OnboardingPage'
 import TenantOnboardingPage
@@ -87,6 +88,9 @@ function LandlordApp() {
     useState(false)
 
   const contextRequestId = useRef(0)
+  const authUserId = useRef<string | null>(null)
+  const [switchingAccount, setSwitchingAccount] = useState(false)
+  const [switchAccountError, setSwitchAccountError] = useState('')
 
   const [setupCompleted, setSetupCompleted] =
     useState(false)
@@ -140,6 +144,7 @@ function LandlordApp() {
 
     function applySession(nextSession: Session | null) {
       if (!mounted) return
+      authUserId.current = nextSession?.user.id ?? null
       setSession(nextSession)
       setUser(nextSession?.user ?? null)
 
@@ -148,7 +153,7 @@ function LandlordApp() {
         // Supabase advises deferring other auth-dependent requests from the
         // auth-state callback to avoid holding its internal auth lock.
         const timer = setTimeout(() => {
-          if (mounted) void loadContext(nextSession.user)
+          if (mounted && authUserId.current === nextSession.user.id) void loadContext(nextSession.user)
         }, 0)
         pendingTimers.push(timer)
       } else {
@@ -180,12 +185,34 @@ function LandlordApp() {
     }
   }, [])
 
-  if (loading) {
-    return (
-      <div className="center-screen">
-        <div className="spinner" />
-      </div>
-    )
+  async function switchAccount() {
+    if (switchingAccount) return
+    setSwitchingAccount(true)
+    setSwitchAccountError('')
+    try {
+      const { error } = await supabase.auth.signOut({ scope: 'local' })
+      if (error) throw error
+      authUserId.current = null
+      contextRequestId.current += 1
+      setSession(null)
+      setUser(null)
+      setHasOrganization(false)
+      setOrganizationId(null)
+      setSetupCompleted(false)
+      setLoading(false)
+    } catch {
+      setSwitchAccountError('Could not sign out. Please try again.')
+    } finally { setSwitchingAccount(false) }
+  }
+
+  if (loading || switchingAccount || (switchAccountError && user)) {
+    return <AuthRestoring
+      description={user?.email ? `Signing in as ${user.email}` : undefined}
+      onSwitch={user ? () => void switchAccount() : undefined}
+      onContinue={switchAccountError && user ? () => setSwitchAccountError('') : undefined}
+      switching={switchingAccount}
+      error={switchAccountError}
+    />
   }
 
   if (

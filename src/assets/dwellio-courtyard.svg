@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="460" height="360" viewBox="0 0 460 360" fill="none">
+          <!-- Courtyard ground shadow cast down-right -->
+          <ellipse cx="242" cy="316" rx="186" ry="18" fill="#093B30" opacity="0.55"></ellipse>
+
+          <!-- Left Stepped Apartment Wing -->
+          <rect x="44" y="102" width="144" height="210" rx="10" fill="#E4EAE3"></rect>
+          <rect x="160" y="102" width="28" height="210" rx="6" fill="#B8C7BE"></rect>
+          <path d="M44 112C44 106.477 48.4772 102 54 102H160V106H44V112Z" fill="#FCFDF9"></path>
+
+          <!-- Right Stepped Apartment Wing -->
+          <rect x="268" y="82" width="148" height="230" rx="10" fill="#F5F6F1"></rect>
+          <rect x="386" y="82" width="30" height="230" rx="6" fill="#C8D3CC"></rect>
+          <path d="M268 92C268 86.4772 272.477 82 278 82H386V86H268V92Z" fill="#FFFFFF"></path>
+
+          <!-- Tiny Ochre Water Tank on Left Roof Plinth -->
+          <rect x="78" y="92" width="42" height="10" rx="2" fill="#506660"></rect>
+          <rect x="82" y="66" width="34" height="26" rx="5" fill="#F1B661"></rect>
+          <rect x="104" y="66" width="12" height="26" rx="4" fill="#D49A45"></rect>
+          <ellipse cx="99" cy="66" rx="17" ry="4" fill="#F7C983"></ellipse>
+
+          <!-- Warm Windows on Left Wing -->
+          <rect x="68" y="132" width="26" height="32" rx="4" fill="#F1B661"></rect>
+          <rect x="112" y="132" width="26" height="32" rx="4" fill="#105B4B" opacity="0.22"></rect>
+          <rect x="68" y="184" width="26" height="32" rx="4" fill="#105B4B" opacity="0.22"></rect>
+          <rect x="112" y="184" width="26" height="32" rx="4" fill="#F1B661"></rect>
+
+          <!-- Warm Windows on Right Wing -->
+          <rect x="296" y="114" width="28" height="34" rx="4" fill="#F1B661"></rect>
+          <rect x="342" y="114" width="28" height="34" rx="4" fill="#105B4B" opacity="0.2"></rect>
+          <rect x="296" y="170" width="28" height="34" rx="4" fill="#105B4B" opacity="0.2"></rect>
+          <rect x="342" y="170" width="28" height="34" rx="4" fill="#F1B661"></rect>
+
+          <!-- Center Courtyard Wall & Arched Gate (Meridian Arch Motif) -->
+          <rect x="156" y="196" width="148" height="116" rx="8" fill="#FCFDF9"></rect>
+          <rect x="284" y="196" width="20" height="116" rx="4" fill="#D8E0D8"></rect>
+          <path d="M196 312V252C196 233.222 211.222 218 230 218C248.778 218 264 233.222 264 252V312H196Z" fill="#0B4337"></path>
+          <!-- Inner Courtyard Warm Light -->
+          <path d="M210 312V260C210 248.954 218.954 240 230 240C241.046 240 250 248.954 250 260V312H210Z" fill="#105B4B"></path>
+          <!-- Courtyard Planter -->
+          <rect x="166" y="294" width="20" height="18" rx="4" fill="#C86D51"></rect>
+          <circle cx="176" cy="288" r="10" fill="#105B4B"></circle>
+        </svg>
