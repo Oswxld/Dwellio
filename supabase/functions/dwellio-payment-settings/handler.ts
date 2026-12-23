@@ -9,6 +9,7 @@ type Dependencies={
  provider?:Pick<ChannelClient,"create"|"get">;
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
+ rentReversalsEnabled?:boolean;
 };
 const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
 const field=(x:unknown,max:number)=>{if(typeof x!=="string"||x.trim().length<1||x.trim().length>max)throw new HttpError(400,"Invalid details");return x.trim()};
@@ -34,7 +35,7 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    const actor=requiredId(await deps.authenticate(auth.slice(7)));
    const b=await body(req);
    const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
-   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled,rent_reversals_enabled:!!deps.rentReversalsEnabled});
    if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
    if(b.action==="submit"){
     const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
@@ -52,6 +53,23 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     const offset=b.offset??0;
     if(typeof offset!=="number"||!Number.isInteger(offset)||offset<0||offset>1000000)throw new HttpError(400,"Invalid line offset");
     return reply(200,{statement:await call("usage_statement_detail",{p_org:requiredId(b.organization_id),p_statement_id:requiredId(b.statement_id),p_offset:offset})});
+   }
+   // A receiving landlord's owner/admin verifies the reversal independently.
+   // No operator-role bypass and no provider payout function.
+   if(b.action==="rent_reversal_lookup"){
+    const reference=field(b.reference,32).toUpperCase();
+    if(!/^[A-Z0-9]{6,32}$/.test(reference))throw new HttpError(400,"Enter a valid original M-Pesa receipt");
+    return reply(200,{payment:await call("rent_reversal_lookup",{p_org:requiredId(b.organization_id),p_reference:reference})});
+   }
+   if(b.action==="rent_reversal_record"){
+    if(!deps.rentReversalsEnabled)throw new HttpError(503,"Rent reversal recording is disabled");
+    if(b.verified_full_reversal!==true)throw new HttpError(400,"Confirm the full reversal in your receiving account");
+    if(Object.keys(b).some(k=>!["action","organization_id","payment_id","reversal_reference","reversed_at","verification_reference","verified_full_reversal"].includes(k)))throw new HttpError(400,"Invalid reversal details");
+    const ref=field(b.reversal_reference,80).toUpperCase();
+    if(!/^[A-Z0-9][A-Z0-9._/-]{3,79}$/.test(ref))throw new HttpError(400,"Invalid reversal reference");
+    if(typeof b.reversed_at!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/.test(b.reversed_at)||!Number.isFinite(Date.parse(b.reversed_at)))throw new HttpError(400,"Invalid reversal date");
+    return reply(200,{reversal:await call("record_rent_reversal",{p_org:requiredId(b.organization_id),p_payment_id:requiredId(b.payment_id),
+     p_reversal_reference:ref,p_reversed_at:b.reversed_at,p_verification_reference:field(b.verification_reference,200)})});
    }
    if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
    if(b.action==="usage_ops_overview")return reply(200,{overview:await call("usage_ops_overview",{p_search:b.search===undefined||b.search===""?"":field(b.search,120)})});

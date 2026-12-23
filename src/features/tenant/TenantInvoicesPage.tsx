@@ -286,7 +286,7 @@ export function TenantInvoiceDetails() {
       <SummaryRow label="Current period charges" amount={Number(invoice.current_charges)} />
       <SummaryRow label="Previous balance carried forward" amount={Number(invoice.previous_balance)} />
       <SummaryRow label="Invoice total recorded" amount={Number(invoice.total_receivable)} emphasis />
-      <SummaryRow label="Payments recorded on invoice" amount={-Number(invoice.total_paid)} />
+      <SummaryRow label="Net payments on invoice" amount={-Number(invoice.total_paid)} />
       {Number(invoice.total_deposit_applied) > 0 && <SummaryRow label="Deposit applied" amount={-Number(invoice.total_deposit_applied)} />}
       {Number(invoice.total_credits) > 0 && <SummaryRow label="Credits applied" amount={-Number(invoice.total_credits)} />}
       {Number(invoice.total_debits) > 0 && <SummaryRow label="Additional debits" amount={Number(invoice.total_debits)} />}
@@ -296,15 +296,15 @@ export function TenantInvoiceDetails() {
 
     <section className="ti-section">
       <div className="ti-section-title"><h2>Payments & Adjustments</h2>
-        <p>Confirmed payments allocated to this invoice.</p></div>
+        <p>Original payments and any recorded reversals.</p></div>
       {payments.length === 0
         ? <div className="ti-card ti-empty-payments"><Icon name="receipt_long" />
           <div><strong>No payments recorded</strong><p>No confirmed payment allocations were found for this invoice.</p></div></div>
         : <div className="ti-payment-list">{payments.map(payment =>
           <div className="ti-card ti-payment" key={payment.payment_id}>
             <div><strong>{payment.method ? payment.method.replaceAll('_', ' ') : 'Recorded payment'}</strong>
-              <span>{dateText(payment.paid_at)} · {payment.reference || 'Reference unavailable'}</span></div>
-            <strong>{money(payment.amount_allocated)}</strong>
+              <span>{dateText(payment.paid_at)} · {payment.reference || 'Reference unavailable'}</span>{payment.reversed && <span>Reversed by management · {dateText(payment.reversed_at ?? null)} · {payment.reversal_reference || 'Reference unavailable'}</span>}</div>
+            <div><strong>{money(payment.amount_allocated)}</strong>{payment.reversed && <span>Net {money(payment.net_amount ?? 0)}</span>}</div>
           </div>)}</div>}
     </section>
 
@@ -317,4 +317,5 @@ export function TenantInvoiceDetails() {
     </section>
   </div>
 }
+
 

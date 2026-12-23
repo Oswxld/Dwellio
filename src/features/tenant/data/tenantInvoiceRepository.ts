@@ -56,6 +56,10 @@ export type TenantInvoicePayment = {
   reference: string | null
   paid_at: string | null
   method: string | null
+  reversed?: boolean
+  reversed_at?: string | null
+  reversal_reference?: string | null
+  net_amount?: number
 }
 
 export type TenantInvoiceDetail = {
@@ -81,3 +85,4 @@ export async function fetchMyTenantInvoices(): Promise<TenantInvoice[]> {
 export async function fetchMyTenantInvoiceDetail(id: string): Promise<TenantInvoiceDetail | null> {
   return (await tenantRequest<{ detail: TenantInvoiceDetail }>('invoice_detail', { invoice_id: id })).detail
 }
+

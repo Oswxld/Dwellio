@@ -9,6 +9,7 @@ const usageEnabled=Deno.env.get("PALPLUSS_USAGE_IMPORT_ENABLED")==="true";
 Deno.serve(createPaymentSettingsHandler({
  origins:allowed,provider:enabled?new ChannelClient(Deno.env.get("PALPLUSS_API_KEY")??""):undefined,
  billingEnabled:Deno.env.get("PALPLUSS_USAGE_BILLING_ENABLED")==="true",
+ rentReversalsEnabled:Deno.env.get("DWELLIO_RENT_REVERSALS_ENABLED")==="true",
  usage:usageEnabled?new UsageHistoryClient(Deno.env.get("PALPLUSS_API_KEY")??""):undefined,
  authenticate:async jwt=>{
   const r=await fetch(url+"/auth/v1/user",{headers:{apikey:anon,Authorization:"Bearer "+jwt},signal:AbortSignal.timeout(5000)});
@@ -19,6 +20,7 @@ Deno.serve(createPaymentSettingsHandler({
   const r=await fetch(url+"/rest/v1/rpc/dwellio_v2_"+name,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
+   if([400,401,403,404,409].includes(status)&&(/rent_reversal/.test(name)))throw new HttpError(status,status===409?"Reversal already recorded, reference in use, or original invoice balance requires reconciliation.":status===403?"Only this organisation’s owner or admin may record a reversal.":status===404?"Verified rent receipt not found":"Invalid reversal request");
    if([400,401,403,404,409].includes(status)&&(/usage/.test(name)))throw new HttpError(status,status===409?"Usage operation blocked. Check scan coverage, unresolved evidence, chronological statements or duplicate receipt.":status===403?"Access denied":status===404?"Usage record not found":"Invalid usage request");
    if([400,401,403,404,409].includes(status))throw new HttpError(status,status===409?(name==="import_usage_page"?"Wallet entry conflicts with existing evidence; review required":"Destination is unavailable or has unresolved registration/payment activity"):status===403?"Access denied":status===404?"Destination not found":"Invalid request");
    throw Error("Destination RPC unavailable")}

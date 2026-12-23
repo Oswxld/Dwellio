@@ -23,6 +23,7 @@ function paymentMessage(a: Attempt) {
     case 'confirmed': return ['Payment confirmed', 'Your payment was allocated to your oldest unpaid invoices first.', 'success']
     case 'test_succeeded': return ['Test completed', 'No actual M-Pesa payment or balance change occurred.', 'neutral']
     case 'needs_review': return ['Payment under review', 'Do not pay again for this property until management confirms the outcome.', 'warning']
+    case 'rent_reversed': return ['Payment reversal recorded', 'Management verified an external reversal. The original receipt remains in your history; the affected invoice balances have been updated.', 'warning']
     case 'reversal_review': return ['Reversal under review', 'Contact management about this receipt. An accounting correction is pending.', 'warning']
     case 'failed': return ['Payment unsuccessful', 'No verified payment was recorded.', 'warning']
     case 'cancelled': return ['Payment cancelled', 'No verified payment was recorded.', 'neutral']
@@ -37,7 +38,7 @@ function AttemptCard({ attempt }: { attempt: Attempt }) {
     <p>{body}</p>
     {attempt.receipt && <div className="rent-split"><span>{attempt.mode === 'test' ? 'Test reference' : 'M-Pesa receipt'}</span><b>{attempt.receipt}</b></div>}
     {attempt.allocations?.length > 0 && <div className="rent-allocations">
-      <h3>Invoice allocations</h3>
+      <h3>{attempt.status==='rent_reversed'?'Original allocations (reversed)':'Invoice allocations'}</h3>
       {attempt.allocations.map(a => <Link className="rent-split" to={'/tenant/invoices/' + a.invoice_id} key={a.invoice_id}>
         <span>{a.invoice_number}</span><b>{money(a.amount)}</b>
       </Link>)}
@@ -70,8 +71,8 @@ export default function TenantRentCheckout({ initialPhone, onPaymentRecorded }: 
         (value.properties.find(p => active(p.latest_attempt)) || value.properties.find(p => p.route_ready && Number(p.outstanding_amount)>0) || value.properties[0])?.property_id || '')
       for (const p of value.properties) {
         const a=p.latest_attempt
-        if (a?.status === 'confirmed' && a.mode === 'live' && !seen.current.has(a.attempt_id)) {
-          seen.current.add(a.attempt_id)
+        if (a && ['confirmed','rent_reversed'].includes(a.status) && a.mode === 'live' && !seen.current.has(a.attempt_id+':'+a.status)) {
+          seen.current.add(a.attempt_id+':'+a.status)
           void onPaymentRecorded()
         }
       }
@@ -162,3 +163,4 @@ export default function TenantRentCheckout({ initialPhone, onPaymentRecorded }: 
     <button type="button" className="ti-button rent-refresh" disabled={busy || loading} onClick={()=>void load()}>Refresh payment status</button>
   </div>
 }
+

@@ -2,19 +2,21 @@ import { useCallback,useEffect,useState,type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { destination,paymentSettings,type PropertyRoutes } from '../lib/paymentSettings'
 import UsageBillingPanel from './UsageBillingPanel'
+import RentReversalPanel from './RentReversalPanel'
 import './payment-settings.css'
 export default function MpesaSettingsPage({organizationId}:{organizationId:string}){
  const [properties,setProperties]=useState<PropertyRoutes[]>([]),[propertyId,setPropertyId]=useState('')
  const [type,setType]=useState<'PAYBILL'|'TILL_NUMBER'>('PAYBILL'),[shortcode,setShortcode]=useState('')
  const [account,setAccount]=useState(''),[merchant,setMerchant]=useState(''),[source,setSource]=useState('')
  const [operator,setOperator]=useState(false),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false)
+ const [reversalsEnabled,setReversalsEnabled]=useState(false)
  const [error,setError]=useState(''),[notice,setNotice]=useState('')
  const refresh=useCallback(async()=>{
   const r=await paymentSettings<{properties:PropertyRoutes[]}>('list',{organization_id:organizationId})
   setProperties(r.properties);setPropertyId(p=>r.properties.some(x=>x.property_id===p)?p:r.properties[0]?.property_id??'')
  },[organizationId])
  useEffect(()=>{let active=true;setLoading(true);setError('');setProperties([]);setPropertyId('')
-  paymentSettings<{operator:boolean}>('access').then(r=>{if(active)setOperator(r.operator)}).catch(()=>{})
+  paymentSettings<{operator:boolean;rent_reversals_enabled:boolean}>('access').then(r=>{if(active){setOperator(r.operator);setReversalsEnabled(r.rent_reversals_enabled===true)}}).catch(()=>{})
   refresh().catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})
   return()=>{active=false}
  },[refresh])
@@ -53,6 +55,7 @@ export default function MpesaSettingsPage({organizationId}:{organizationId:strin
    {!pending&&selected?.routes.some(r=>r.registration_state==='rejected')&&<p>Previous request rejected. Contact management if you need help.</p>}
   </article>}
   <button className="payment-refresh" type="button" disabled={loading||busy} onClick={()=>void refresh().catch(e=>setError(e.message))}>Refresh status</button>
+  <RentReversalPanel key={'reversals-'+organizationId} organizationId={organizationId} enabled={reversalsEnabled}/>
   <UsageBillingPanel key={organizationId} organizationId={organizationId}/>
  </section>
 }
