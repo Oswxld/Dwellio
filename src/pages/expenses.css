@@ -48,3 +48,9 @@
  .expenses :is(td,th){white-space:normal;font-size:11px;padding:6px}
  .expenses .ex-row,.expenses tr{break-inside:avoid}
 }
+.expenses .ex-link{font-weight:700;text-decoration:underline;text-underline-offset:3px;color:#12634e}
+.expenses .ex-category{display:grid;grid-template-columns:1fr 2fr minmax(120px,1fr);gap:12px;align-items:center;margin:14px 0}
+.ex-category b{text-align:right}
+.ex-category meter{width:100%;height:18px}
+@media(max-width:600px){.expenses .ex-category{grid-template-columns:1fr 1fr}.ex-category meter{grid-column:1/-1;grid-row:2}}
+@media print{.expenses header .ex-link{display:none}.expenses .ex-link{color:inherit;text-decoration:none}.expenses .ex-table{overflow:visible}}

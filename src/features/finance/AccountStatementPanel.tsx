@@ -1,3 +1,4 @@
+import StatementExport from './StatementExport'
 import {useEffect,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {fetchAccountStatement,type AccountStatement,type StatementEntry,type StatementKind,type StatementScope} from './statementRepository'
@@ -68,6 +69,7 @@ export default function AccountStatementPanel({scope}:{scope:StatementScope}){
   </>}
   <div className="as-activity-heading"><div><h3>Account activity</h3><p>Filter by transaction date. The summary remains current across all months.</p></div>
    <div className="as-filter"><label>Activity month<input type="month" value={month} max={monthNow()} min="2000-01" onChange={e=>{if(!e.target.value||e.target.value<=monthNow()){setMonth(e.target.value);setOffset(0)}}}/></label>
+    {s&&!loading&&<StatementExport key={mode+organizationId+tenantId+month+offset} scope={scope} statement={s} month={month}/>}
     {month&&<button type="button" className="as-button" onClick={()=>{setMonth('');setOffset(0)}}>All months</button>}
    </div>
   </div>

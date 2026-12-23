@@ -38,6 +38,7 @@ const DashboardPage = lazy(
   () => import('./pages/DashboardPage'),
 )
 
+const AnnualCashPage = lazy(() => import('./pages/AnnualCashPage'))
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage'))
 const BillingPage = lazy(
   () => import('./pages/BillingPage'),
@@ -276,6 +277,7 @@ function LandlordApp() {
           element={<PropertyDetailsPage organizationId={organizationId} />}
         />
 
+        <Route path="expenses/annual" element={<AnnualCashPage key={organizationId} organizationId={organizationId} />} />
         <Route path="expenses" element={<ExpensesPage key={organizationId} organizationId={organizationId} />} />
         <Route path="settings/subscription" element={<SubscriptionPage key={organizationId} organizationId={organizationId} />} />
         <Route path="settings/usage" element={<UsageBillingPage key={organizationId} organizationId={organizationId} />} />

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { downloadCsv } from '../features/finance/csv'
+import { Link, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import './expenses.css'
 
@@ -154,6 +155,13 @@ export default function ExpensesPage({organizationId}:{organizationId:string}){
     <option value="">All properties</option>{properties.map(p=><option value={p.id} key={p.id}>{p.name}{p.active?'':' (archived)'}</option>)}
    </select></label>
    <button onClick={()=>{setNotice('');setRevision(n=>n+1)}}>Refresh</button>
+   <Link className="ex-link" to={'/expenses/annual?year='+month.slice(0,4)+(selected?'&property='+selected.id:'')}>Annual report →</Link>
+   <button disabled={!data} onClick={()=>data&&downloadCsv('dwellio-monthly-'+month+'-'+(selected?.id??'portfolio'),[
+    ['Month','Property','Receipts KES','Reversals KES','Expenses paid KES','Net cash KES'],
+    ...scope.map(p=>[month,p.name,p.gross,p.reversed,p.spent,p.net]),
+    ...(!selected&&data.unassigned!==0?[[month,'Unassigned',data.unassigned,0,0,data.unassigned]]:[]),
+    [month,'Total',total([income,...scope.map(p=>p.reversed)]),total(scope.map(p=>p.reversed)),spent,total([income,-spent])]
+   ])}>Statement CSV</button>
    <button disabled={!data} onClick={()=>window.print()}>Print / PDF</button>
   </div>
   {notice&&<p role="status">{notice}</p>}
@@ -185,7 +193,11 @@ export default function ExpensesPage({organizationId}:{organizationId:string}){
      </div>
     </div>)}
    </article>
-   <article><h2>Payment history</h2>
+   <article><header><h2>Payment history</h2>
+    <button disabled={!payments.length} onClick={()=>downloadCsv('dwellio-expenses-'+month+'-'+(selected?.id??'portfolio'),[
+     ['Date paid','Property','Category','Expense','Due month','Reference','Original amount KES','Included KES','Void reason','Payment ID'],
+     ...payments.map(p=>[p.paid_on,name(p.property_id),p.category,p.label,p.due_month.slice(0,7),p.reference,p.amount,p.reason?0:p.amount,p.reason,p.id])
+    ])}>Payments CSV</button></header>
     {!payments.length&&<p>No expenses paid this month.</p>}
     {payments.map(p=><div className="ex-row" key={p.id}>
      <div><b>{p.label}</b><small>{name(p.property_id)} · {p.category} · Due {monthName(p.due_month)}</small><small>{p.paid_on} {p.reference}</small></div>
