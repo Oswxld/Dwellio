@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import MoveOutSuite from './MoveOutSuite'
 import TenantAccountPanel from './TenantAccountPanel'
+import AccountStatementPanel from '../../finance/AccountStatementPanel'
 import {
   decideMoveOutRequest, updateTenantContactDetails,
   type TenantProfile, type TenantMoveOutRequest, type TenantInvoice,
@@ -205,10 +206,10 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
       <div className="ts-metrics ts-metrics--profile">
         <MiniStat icon="payments" label="Agreed rent" value={lease ? money(lease.rent_amount,true) : '—'}
           detail={lease ? `Due day ${lease.due_day} · ${lease.billing_frequency}` : 'No current agreement'}/>
-        <MiniStat icon="account_balance_wallet" label="Account balance"
+        {tab !== 'invoices' && <MiniStat icon="account_balance_wallet" label="Account balance"
           value={profile.balance === null ? 'Unavailable' : money(profile.balance,true)}
           detail={profile.balance === null ? 'See the billing history' : 'From recorded invoice ledger'}
-          attention={profile.balance !== null && profile.balance > 0}/>
+          attention={profile.balance !== null && profile.balance > 0}/>}
         <MiniStat icon="event" label="Lease ends" value={dateLabel(lease?.end_date)}
           detail={lease ? `${leaseStatus(lease.status)} tenancy` : 'No lease on record'}/>
         <MiniStat icon="savings" label="Deposit agreed" value={lease ? money(lease.deposit_amount,true) : '—'}
@@ -296,26 +297,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
 
       {tab === 'invoices' && (
         <div className="ts-stack-lg">
-          <InfoCard title="Billing & balances" icon="account_balance_wallet">
-            <div className="ts-billing-summary">
-              <div className="ts-ledger-highlight">
-                <p className="ts-eyebrow">Current tenant account balance</p>
-                <strong>{profile.balance === null ? 'Balance unavailable' : money(profile.balance)}</strong>
-                <p>{profile.balance === null
-                  ? 'Some invoice records need verification before the current balance can be displayed.'
-                  : 'Calculated from recorded invoice outstanding values and linked carry-forward sources.'}</p>
-              </div>
-              <div className="ts-ledger-side">
-                <Detail label="Finalized invoices" value={String(profile.invoices.filter(i=>i.status!=='void').length)}/>
-                <Detail label="Latest billing month" value={profile.invoices[0] ? monthLabel(profile.invoices[0].billing_period_start) : '—'}/>
-              </div>
-            </div>
-            {profile.balance === null && (
-              <div className="ts-soft-notice"><Icon name="info"/>
-                <span>The individual invoice records remain available below. We won't show an unverified account total.</span>
-              </div>
-            )}
-          </InfoCard>
+          <AccountStatementPanel scope={{mode:'landlord',organizationId,tenantId:profile.tenant.id}}/>
           <section className="ts-surface ts-info-card">
             <SectionHeading eyebrow="Invoice register" title="Historical invoices & carried balances"
               aside={<span className="ts-counter">{profile.invoices.length} invoices</span>}/>
@@ -484,4 +466,5 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
     </div>
   )
 }
+
 

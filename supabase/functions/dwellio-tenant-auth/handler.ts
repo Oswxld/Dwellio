@@ -242,6 +242,15 @@ export function createTenantHandler(deps: TenantDependencies) {
         })});
       }
       if(action==="portal") return respond(200,{portal:await deps.rpc("tenant_portal",{p_token_hash:digest})});
+      if(action==="statement") {
+        const month=body.month??null, limit=body.limit??25, offset=body.offset??0;
+        if(Object.keys(body).some(k=>!["action","month","limit","offset"].includes(k))
+           || (month!==null&&(typeof month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(month)))
+           || typeof limit!=="number"||!Number.isInteger(limit)||limit<1||limit>50
+           || typeof offset!=="number"||!Number.isInteger(offset)||offset<0||offset>100000)
+          throw new RequestError(400,"Invalid statement period or page");
+        return respond(200,{statement:await deps.rpc("tenant_statement",{p_token_hash:digest,p_month:month,p_limit:limit,p_offset:offset})});
+      }
       if(action==="invoices") {
         const limit=body.limit??50, offset=body.offset??0;
         if(typeof limit!=="number"||!Number.isInteger(limit)||limit<1||limit>100||
@@ -258,4 +267,5 @@ export function createTenantHandler(deps: TenantDependencies) {
     }
   };
 }
+
 

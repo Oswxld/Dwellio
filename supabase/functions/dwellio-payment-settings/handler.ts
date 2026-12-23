@@ -47,6 +47,14 @@ export function createPaymentSettingsHandler(deps:Dependencies){
       p_account:type==="PAYBILL"?field(b.account_number,64):null,p_merchant_name:field(b.merchant_name,120)})});
    }
    if(b.action==="assign")return reply(200,{route:await call("assign_payment_destination",{p_property_id:requiredId(b.property_id),p_source_id:requiredId(b.source_id)})});
+   if(b.action==="landlord_tenant_statement"){
+    const month=b.month??null,limit=b.limit??25,offset=b.offset??0;
+    if(Object.keys(b).some(k=>!["action","organization_id","tenant_id","month","limit","offset"].includes(k))
+     ||(month!==null&&(typeof month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(month)))
+     ||typeof limit!=="number"||!Number.isInteger(limit)||limit<1||limit>50
+     ||typeof offset!=="number"||!Number.isInteger(offset)||offset<0||offset>100000)throw new HttpError(400,"Invalid statement period or page");
+    return reply(200,{statement:await call("landlord_tenant_statement",{p_org:requiredId(b.organization_id),p_tenant_id:requiredId(b.tenant_id),p_month:month,p_limit:limit,p_offset:offset})});
+   }
    if(b.action==="financial_dashboard"){
     if(Object.keys(b).some(k=>!["action","organization_id","month"].includes(k))||typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a valid billing month");
     return reply(200,{financials:await call("financial_dashboard",{p_org:requiredId(b.organization_id),p_month:b.month})});

@@ -117,3 +117,17 @@ Deno.test("financial report derives actor from verified JWT, accepts only org an
  check(calls.length===1&&calls[0].name==="financial_dashboard"&&calls[0].args.p_actor_id===actor&&calls[0].args.p_month==="2026-12-01");
  check((await request({...valid,organization_id:channel})).status===403);
 });
+
+Deno.test("landlord statement accepts only verified actor, scoped tenant, period and pagination",async()=>{
+ const calls:{name:string;args:Record<string,unknown>}[]=[];
+ const handler=createPaymentSettingsHandler({origins:new Set(),authenticate:async jwt=>{if(jwt!=="valid")throw new HttpError(401,"Invalid");return actor},
+  rpc:async(name,args)=>{calls.push({name,args});if(args.p_org!==account)throw new HttpError(403,"Forbidden");return {tenant_id:route}}});
+ const send=(args:Record<string,unknown>,jwt="valid")=>handler(new Request("https://fixture.example/api",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+jwt},body:JSON.stringify({action:"landlord_tenant_statement",...args})}));
+ const valid={organization_id:account,tenant_id:route,month:null,limit:25,offset:0};
+ check((await send(valid,"bad")).status===401);check((await send({...valid,p_actor_id:account})).status===400);
+ check((await send({...valid,limit:51})).status===400);check((await send({...valid,month:"2026-13-01"})).status===400);
+ check(calls.length===0);
+ const r=await send(valid);check(r.status===200&&(await r.json()).statement.tenant_id===route);
+ check(calls[0].name==="landlord_tenant_statement"&&calls[0].args.p_actor_id===actor&&calls[0].args.p_tenant_id===route);
+ check((await send({...valid,organization_id:channel})).status===403);
+});

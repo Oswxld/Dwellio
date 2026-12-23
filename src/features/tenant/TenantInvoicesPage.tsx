@@ -97,6 +97,7 @@ export function TenantInvoiceList({ outstandingBalance }: { outstandingBalance: 
       <span className="ti-kicker"><Icon name="receipt_long" /> BILLING LEDGER</span>
       <h1>Invoices & Payments</h1>
       <p>View your bills, understand your charges and track your payments.</p>
+      <Link className="ti-button ti-button-dark" to="/tenant/invoices/statement"><Icon name="account_balance_wallet"/> View account statement</Link>
     </div>
 
     <section className="ti-balance-card">

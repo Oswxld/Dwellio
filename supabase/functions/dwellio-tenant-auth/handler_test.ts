@@ -214,3 +214,23 @@ Deno.test("tenant summary and status use only managed token and configured mode;
   equal(f.calls[1],{name:"palpluss_rent_status",payload:{p_token_hash:await tokenDigest(token),p_attempt_id:version,p_mode:"test"}});
   equal(f.dispatched(),0);
 });
+
+
+Deno.test("managed tenant statement never takes tenant identity from JSON and forwards only a token digest",async()=>{
+  const calls:{name:string;payload:Record<string,unknown>}[]=[];
+  const token=issueToken(),handler=createTenantHandler({
+    allowedOrigins:new Set([origin]),getLandlordId:async()=>{throw Error("Landlord auth must not be used")},
+    passwords:{hash:async()=>"unused",verify:async()=>false},
+    rpc:async(name,payload)=>{calls.push({name,payload});if(name!=="tenant_statement")throw Error("Unexpected RPC");return {tenant_id:tenant,entries:[]}}
+  });
+  const body={action:"statement",month:"2026-12-01",limit:25,offset:25};
+  equal((await handler(req(body,"valid.landlord.jwt"))).status,401);
+  equal((await handler(req({...body,tenant_id:org},token))).status,400);
+  equal((await handler(req({...body,organization_id:org},token))).status,400);
+  equal((await handler(req({...body,offset:-1},token))).status,400);
+  equal((await handler(req({...body,limit:51},token))).status,400);
+  equal(calls.length,0);
+  const r=await handler(req(body,token));equal(r.status,200);equal((await r.json()).statement.tenant_id,tenant);
+  equal(calls,[{name:"tenant_statement",payload:{p_token_hash:await tokenDigest(token),p_month:"2026-12-01",p_limit:25,p_offset:25}}]);
+  ok(!JSON.stringify(calls).includes(token));
+});

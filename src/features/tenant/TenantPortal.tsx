@@ -11,6 +11,7 @@ import {
 } from './data/tenantPortalRepository'
 import { TenantInvoiceDetails, TenantInvoiceList } from './TenantInvoicesPage'
 import TenantRentCheckout from './TenantRentCheckout'
+import AccountStatementPanel from '../finance/AccountStatementPanel'
 import '../../styles/tenant-portal.css'
 
 function Icon({ name, className = '' }: { name: string; className?: string }) {
@@ -396,6 +397,7 @@ export default function TenantPortal({ session, onPasswordChange, onSignOut }: {
         <Route path="profile" element={<TenantProfile snapshot={snapshot} session={session} onPasswordChange={onPasswordChange} onSignOut={onSignOut} />} />
         <Route path="invoices" element={<TenantInvoiceList outstandingBalance={snapshot.outstanding_balance} />} />
         <Route path="payments" element={<TenantRentCheckout initialPhone={snapshot.tenant.phone} onPaymentRecorded={refresh} />} />
+        <Route path="invoices/statement" element={<><ScreenTitle title="Your financial statement" subtitle="Recorded invoices, receipts and deductions"/><AccountStatementPanel scope={{mode:'tenant',organizationId:session.organization_id,tenantId:session.tenant_id}}/></>}/>
         <Route path="invoices/:invoiceId" element={<TenantInvoiceDetails />} />
         <Route path="*" element={<Navigate to="/tenant" replace />} />
       </Routes>
@@ -413,4 +415,5 @@ export default function TenantPortal({ session, onPasswordChange, onSignOut }: {
     </nav>
   </div>
 }
+
 
