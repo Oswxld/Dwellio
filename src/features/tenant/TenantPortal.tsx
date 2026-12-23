@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import type { TenantSession } from '../../lib/tenantSession'
+import { AuthHeading } from '../../components/auth/MeridianAuth'
+import { SecurityIcon, TenantAuthNotice, TenantSecurityFrame } from '../../components/auth/TenantSecurityFrame'
 import {
   fetchTenantMoveOutRequests,
   fetchTenantPortal,
@@ -143,63 +145,41 @@ function TenantHome({ snapshot }: { snapshot: TenantPortalSnapshot }) {
   </>
 }
 
-function TenantProfile({ snapshot, session, onPasswordChange, onSignOut }: { snapshot: TenantPortalSnapshot; session: TenantSession; onPasswordChange: () => void; onSignOut: () => void }) {
+function ProfileLedger({rows,label}: {rows: [string,string][]; label: string}) {
+  return <dl className="tenant-profile-ledger" aria-label={label}>
+    {rows.map(([key,value])=><div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
+  </dl>
+}
+
+function TenantProfile({ snapshot, session, passwordUpdated, onPasswordChange, onSignOut }: { snapshot: TenantPortalSnapshot; session: TenantSession; passwordUpdated: boolean; onPasswordChange: () => void; onSignOut: () => void }) {
   const tenant = snapshot.tenant
   const contact = snapshot.emergency_contact
-  const [help, setHelp] = useState(false)
-  const details = [
-    ['Full legal name', tenant.full_name],
-    ['Email address', tenant.email || 'Not provided'],
-    ['Phone number', tenant.phone],
-    ['Identification type', tenant.identification_type.replaceAll('_', ' ')],
-    ['Identification number', tenant.masked_identification_number || 'Not provided'],
-    ['Date of birth', dateLabel(tenant.date_of_birth)],
-  ]
-  return <>
-    <ScreenTitle title="Personal Information" subtitle="Your registered tenancy information" />
-    <Card className="tenant-profile-hero">
-      <div className="tenant-profile-person">
-        <span className="tenant-avatar tenant-avatar-large">
-          {tenant.full_name.split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase()).join('')}
-        </span>
-        <div><h2>{tenant.full_name}</h2>
-          <p>Tenant{snapshot.lease ? ` · ${snapshot.lease.property_name}, ${snapshot.lease.unit_name}` : ''}</p>
-          <span className="tenant-registered"><Icon name="verified_user" /> Registered resident profile</span>
-        </div>
-      </div>
-      <div className="tenant-readonly-strip"><span><Icon name="shield" /> Official tenancy record</span><span><Icon name="lock" /> Read-only</span></div>
-    </Card>
-    <Card>
-      <div className="tenant-card-heading"><Icon name="badge" /><h2>Identification & Contact</h2></div>
-      <div className="tenant-detail-list">
-        {details.map(([label, value]) => <div className="tenant-detail" key={label}>
-          <div><span>{label}</span><strong>{value}</strong></div><Icon name="lock" />
-        </div>)}
-      </div>
-    </Card>
-    <Card>
-      <div className="tenant-between tenant-card-heading"><div><Icon name="contact_emergency" /><h2>Emergency Contact</h2></div><span className="tenant-chip">Primary</span></div>
-      {contact ? <div className="tenant-emergency">
-        <div className="tenant-detail"><div><span>Contact person</span><strong>{contact.full_name}</strong></div><Icon name="family_restroom" /></div>
-        <div className="tenant-two-up"><div><span>Relationship</span><strong>{contact.relationship}</strong></div><div><span>Phone</span><strong>{contact.phone}</strong></div></div>
-      </div> : <p className="tenant-muted">No emergency contact recorded.</p>}
-    </Card>
-    <Card>
-      <div className="tenant-card-heading"><Icon name="key"/><h2>Portal login</h2></div>
-      <div className="tenant-detail-list">
-        <div className="tenant-detail"><div><span>Organization code</span><strong>{snapshot.organization.slug}</strong></div></div>
-        <div className="tenant-detail"><div><span>Username</span><strong>{session.username}</strong></div></div>
-      </div>
-      <button type="button" className="tenant-outline-button" onClick={onPasswordChange}>Change password or PIN</button>
-      <button type="button" className="tenant-outline-button" onClick={onSignOut}>Sign out</button>
-    </Card>
-    <div className="tenant-info-card">
-      <div className="tenant-card-heading"><Icon name="info" /><h2>Information updates</h2></div>
-      <p>To correct your registered information, contact your property management team. These records cannot be edited in the tenant portal.</p>
-      <button type="button" className="tenant-outline-button" onClick={() => setHelp(!help)}>Contact property management <Icon name="arrow_forward" /></button>
-      {help && <p className="tenant-help-note">Please contact your property manager using their existing official contact details. An in-app support request is not available yet.</p>}
-    </div>
-  </>
+  const lease = snapshot.lease
+  return <TenantSecurityFrame profile back={<Link className="tenant-security-back" to="/tenant"><SecurityIcon name="arrow_back"/>Home</Link>}>
+    {passwordUpdated && <TenantAuthNotice tone="success" title="Password or PIN updated">Your new sign-in credentials are active immediately.</TenantAuthNotice>}
+    <AuthHeading title="Profile">Resident account details for {snapshot.organization.name}.</AuthHeading>
+    <ProfileLedger label="Resident details" rows={[
+      ['Resident',tenant.full_name],['Username',session.username],
+      ['Organisation',snapshot.organization.slug],
+      ['Unit',lease ? `${lease.unit_name} · ${lease.property_name}` : 'Not assigned'],
+    ]}/>
+    <section className="tenant-profile-actions" aria-label="Account actions">
+      <button type="button" className="tenant-profile-action" onClick={onPasswordChange}><SecurityIcon name="key"/>Change password or PIN<SecurityIcon name="chevron"/></button>
+      <button type="button" className="tenant-profile-action tenant-profile-action-danger" onClick={onSignOut}><SecurityIcon name="logout"/>Sign out</button>
+    </section>
+    <details className="tenant-profile-extra">
+      <summary>Registered information</summary>
+      <ProfileLedger label="Identification and contact" rows={[
+        ['Full legal name',tenant.full_name],['Email address',tenant.email||'Not provided'],['Phone number',tenant.phone],
+        ['Identification type',tenant.identification_type.replaceAll('_',' ')],['Identification number',tenant.masked_identification_number||'Not provided'],['Date of birth',dateLabel(tenant.date_of_birth)]
+      ]}/>
+      <p>Official tenancy information is read-only. Contact your property management team to correct your records.</p>
+    </details>
+    <details className="tenant-profile-extra">
+      <summary>Emergency contact</summary>
+      {contact ? <ProfileLedger label="Emergency contact details" rows={[['Contact person',contact.full_name],['Relationship',contact.relationship],['Phone',contact.phone]]}/> : <p>No emergency contact recorded.</p>}
+    </details>
+  </TenantSecurityFrame>
 }
 
 function TenantLease({ snapshot, refresh }: { snapshot: TenantPortalSnapshot; refresh: () => Promise<void> }) {
@@ -350,7 +330,7 @@ function TenantLease({ snapshot, refresh }: { snapshot: TenantPortalSnapshot; re
 }
 
 
-export default function TenantPortal({ session, onPasswordChange, onSignOut }: { session: TenantSession; onPasswordChange: () => void; onSignOut: () => void }) {
+export default function TenantPortal({ session, passwordUpdated, onPasswordChange, onSignOut }: { session: TenantSession; passwordUpdated: boolean; onPasswordChange: () => void; onSignOut: () => void }) {
   const [snapshot, setSnapshot] = useState<TenantPortalSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -381,6 +361,9 @@ export default function TenantPortal({ session, onPasswordChange, onSignOut }: {
     <button type="button" className="tenant-outline-button" onClick={onSignOut}>Sign out</button>
   </div>
 
+  // Profile has the context-specific Home header and security actions from the Meridian design.
+  if (location.pathname === '/tenant/profile' || location.pathname === '/tenant/profile/') return <TenantProfile snapshot={snapshot} session={session} passwordUpdated={passwordUpdated} onPasswordChange={onPasswordChange} onSignOut={onSignOut}/>
+
   return <div className="tenant-portal">
     <header className="tenant-header">
       <div className="tenant-header-inner">
@@ -394,7 +377,6 @@ export default function TenantPortal({ session, onPasswordChange, onSignOut }: {
       <Routes>
         <Route index element={<TenantHome snapshot={snapshot} />} />
         <Route path="lease" element={<TenantLease snapshot={snapshot} refresh={refresh} />} />
-        <Route path="profile" element={<TenantProfile snapshot={snapshot} session={session} onPasswordChange={onPasswordChange} onSignOut={onSignOut} />} />
         <Route path="invoices" element={<TenantInvoiceList outstandingBalance={snapshot.outstanding_balance} />} />
         <Route path="payments" element={<TenantRentCheckout initialPhone={snapshot.tenant.phone} onPaymentRecorded={refresh} />} />
         <Route path="invoices/statement" element={<><ScreenTitle title="Your financial statement" subtitle="Recorded invoices, receipts and deductions"/><AccountStatementPanel scope={{mode:'tenant',organizationId:session.organization_id,tenantId:session.tenant_id}}/></>}/>

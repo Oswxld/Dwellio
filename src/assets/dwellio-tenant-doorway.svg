@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="320" viewBox="0 0 360 320" fill="none">
+          <ellipse cx="190" cy="288" rx="138" ry="14" fill="#093B30" opacity="0.55"></ellipse>
+          <!-- Residential Facade Block -->
+          <rect x="74" y="56" width="212" height="232" rx="16" fill="#FCFDF9"></rect>
+          <rect x="260" y="56" width="26" height="232" rx="10" fill="#D8E0D8"></rect>
+          <!-- Upper Left Highlight -->
+          <path d="M74 72C74 63.1634 81.1634 56 90 56H260V62H74V72Z" fill="#FFFFFF"></path>
+          <!-- Arched Doorway Cutout -->
+          <path d="M122 288V172C122 140.016 147.916 114 180 114C212.084 114 238 140.016 238 172V288H122Z" fill="#0B4337"></path>
+          <path d="M138 288V176C138 152.804 156.804 134 180 134C203.196 134 222 152.804 222 176V288H138Z" fill="#105B4B"></path>
+          <!-- Warm Clay Key Centered in Doorway -->
+          <circle cx="180" cy="186" r="22" fill="#F1B661"></circle>
+          <circle cx="180" cy="186" r="9" fill="#105B4B"></circle>
+          <rect x="174" y="204" width="12" height="48" rx="5" fill="#D49A45"></rect>
+          <rect x="184" y="226" width="14" height="8" rx="3" fill="#D49A45"></rect>
+          <rect x="184" y="240" width="10" height="8" rx="3" fill="#D49A45"></rect>
+          <!-- Terracotta Planter -->
+          <rect x="86" y="264" width="24" height="24" rx="5" fill="#C86D51"></rect>
+          <circle cx="98" cy="256" r="12" fill="#105B4B"></circle>
+        </svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="40" viewBox="0 0 44 40" fill="none">
+            <path d="M6 38V19C6 10.1634 13.1634 3 22 3C30.8366 3 38 10.1634 38 19V38H6Z" fill="#0B4337"></path>
+            <path d="M10 38V20C10 13.3726 15.3726 8 22 8C28.6274 8 34 13.3726 34 20V38H10Z" fill="#FCFDF9"></path>
+            <!-- Clay Key -->
+            <circle cx="22" cy="18" r="5" fill="#F1B661"></circle>
+            <circle cx="22" cy="18" r="2" fill="#FCFDF9"></circle>
+            <rect x="20.5" y="22" width="3" height="11" rx="1.5" fill="#D49A45"></rect>
+            <rect x="23" y="27" width="3.5" height="2" rx="1" fill="#D49A45"></rect>
+            <rect x="23" y="30.5" width="2.5" height="2" rx="1" fill="#D49A45"></rect>
+          </svg>

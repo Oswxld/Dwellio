@@ -9,7 +9,8 @@ try {
   const stored = window.sessionStorage.getItem(STORAGE_KEY)
   if (stored && tokenPattern.test(stored)) token = stored
 } catch { /* privacy-mode browsers can use an in-memory session */ }
-const invalidationListeners = new Set<() => void>()
+export type TenantInvalidationReason = 'expired' | 'signed-out'
+const invalidationListeners = new Set<(reason: TenantInvalidationReason) => void>()
 
 export type TenantSession = {
   tenant_id: string
@@ -27,7 +28,7 @@ export const hasTenantSession = () => !!token
 export const validNewTenantPassword = (value: string) =>
   [...value].length >= 4 && encoder.encode(value).length <= 512
 
-export function onTenantSessionInvalidated(listener: () => void) {
+export function onTenantSessionInvalidated(listener: (reason: TenantInvalidationReason) => void) {
   invalidationListeners.add(listener)
   return () => { invalidationListeners.delete(listener) }
 }
@@ -40,9 +41,9 @@ function setToken(next: string | null) {
   } catch { /* in-memory fallback */ }
 }
 
-export function clearTenantSession() {
+export function clearTenantSession(reason: TenantInvalidationReason = 'expired') {
   setToken(null)
-  invalidationListeners.forEach(listener => listener())
+  invalidationListeners.forEach(listener => listener(reason))
 }
 
 export async function tenantRequest<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -64,7 +65,10 @@ export async function tenantRequest<T>(action: string, payload: Record<string, u
   })
   const data = await response.json().catch(() => null)
   if (!response.ok) {
-    if (response.status === 401 && !login && action !== 'change_password' && token === requestToken) clearTenantSession()
+    // The edge handler explicitly distinguishes an incorrect current password from
+    // an invalid/revoked managed session. Do not turn a password typo into logout.
+    const wrongCurrentPassword = action === 'change_password' && data?.error === 'Invalid current password'
+    if (response.status === 401 && !login && action !== 'logout' && !wrongCurrentPassword && token === requestToken) clearTenantSession('expired')
     const retryHeader = Number(response.headers.get('Retry-After'))
     throw new TenantRequestError(
       typeof data?.error === 'string' ? data.error : 'Unable to connect to the tenant portal.',
@@ -105,6 +109,8 @@ export async function changeTenantPassword(currentPassword: string, newPassword:
   return sessionFrom(result, true)
 }
 export async function logoutTenant() {
-  try { if (token) await tenantRequest('logout') }
-  finally { clearTenantSession() }
+  const previous = token
+  try { if (previous) await tenantRequest('logout') }
+  finally { if (token === previous || token === null) clearTenantSession('signed-out') }
 }
+

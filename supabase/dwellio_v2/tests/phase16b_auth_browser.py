@@ -103,11 +103,9 @@ try:
         before=list(state['calls'])
         page.get_by_label('Organization code').fill('FIXTURE-ORG')
         page.get_by_role('button',name='Continue to tenant portal').click()
-        expect(page.get_by_role('heading',name='Welcome home.')).to_be_visible()
+        expect(page.get_by_role('heading',name='Welcome home')).to_be_visible()
         assert state['calls']==before
-        page.get_by_role('button',name='Change',exact=True).click()
         expect(page.get_by_label('Organization code')).to_have_value('FIXTURE-ORG')
-        page.get_by_role('button',name='Continue to tenant portal').click()
         page.get_by_label('Username').fill('James')
         page.get_by_label('Password or PIN',exact=True).fill('7529')
         page.get_by_role('button',name='Sign in',exact=True).click()

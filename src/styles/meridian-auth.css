@@ -65,3 +65,58 @@
  .meridian-auth-mobile-credit{display:block;margin-top:auto;padding-top:8px;text-align:center;border-top:1px solid var(--meridian-border);font-size:12px;color:var(--meridian-muted)}
 }
 @media(prefers-reduced-motion:reduce){.meridian-auth-progress{animation:none}.meridian-auth-primary,.meridian-auth-secondary{transition:none}}
+
+/* Tenant-specific access and security frames. */
+.meridian-auth-brand-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.meridian-tenant-mobile-key{display:none}
+.meridian-tenant-credentials .meridian-courtyard-desktop{width:min(100%,360px)}
+.meridian-tenant-expired .meridian-auth-art{display:none}
+.meridian-tenant-expired{display:flex;flex-direction:column;max-width:520px}
+.meridian-tenant-expired .meridian-auth-mobile-credit{display:block;margin-top:auto;padding-top:8px;text-align:center;border-top:1px solid var(--meridian-border);font-size:12px;color:var(--meridian-muted)}
+.meridian-tenant-expired .meridian-auth-entry{padding-top:16px}
+.tenant-auth-help-panel{display:flex;gap:8px;align-items:flex-start;padding:12px;border-radius:16px;background:var(--meridian-rail);border:1px solid var(--meridian-border);color:var(--meridian-muted);font-size:12px}
+.tenant-auth-help-panel svg{color:var(--meridian-primary)}
+.tenant-security-layout{display:flex;flex-direction:column;min-height:100dvh;max-width:1440px;margin:auto;padding:24px 32px;gap:24px}
+.tenant-security-header{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}
+.tenant-security-lock{display:flex;gap:5px;align-items:center;background:#FDF3E3;color:var(--meridian-warning);border-radius:999px;padding:6px 10px;font-size:12px;font-weight:600}
+.tenant-security-lock svg{width:16px;height:16px}.tenant-lock-short{display:none}
+.tenant-security-body{width:min(480px,100%);margin:auto;display:flex;flex-direction:column;gap:24px}
+.tenant-security-card{padding:32px;display:flex;flex-direction:column;gap:24px;border-radius:24px;background:var(--meridian-paper);border:1px solid var(--meridian-border);box-shadow:var(--meridian-panel-shadow)}
+.tenant-security-credit{font-size:12px;color:var(--meridian-muted);text-align:center;margin-top:auto}
+.tenant-security-back{display:inline-flex;gap:6px;align-items:center;min-height:44px;color:var(--meridian-ink);font-weight:600;text-decoration:none;border:0;background:none;padding:4px 0}
+.tenant-security-back:hover{color:var(--meridian-primary)}
+.tenant-security-actions{display:flex;align-items:center;gap:12px;margin-top:8px}
+.tenant-security-actions>*{flex:1}
+.tenant-security-actions .meridian-auth-primary{margin-top:0}
+.meridian-auth-field .meridian-auth-field-error{color:var(--meridian-danger)}
+.tenant-auth-notice{display:flex;align-items:flex-start;gap:8px;padding:12px 16px;border:1px solid;border-radius:16px;font-size:14px}
+.tenant-auth-notice strong{font-weight:600}.tenant-auth-notice p{margin:4px 0 0}
+.tenant-auth-notice-warning{background:#FDF3E3;border-color:#9147094d;color:var(--meridian-warning)}
+.tenant-auth-notice-success{background:var(--meridian-mint);border-color:#105b4b40;color:var(--meridian-ink)}.tenant-auth-notice-success svg{color:var(--meridian-primary)}
+.tenant-security-recovery .tenant-security-body{width:min(420px,100%);margin:0 auto}.tenant-security-recovery .tenant-security-card{padding:24px;gap:16px}
+.tenant-recovery-icon{background:#FDF3E3;color:var(--meridian-warning)}
+.tenant-security-profile .tenant-security-layout{max-width:612px;padding:16px;gap:16px}
+.tenant-security-profile .tenant-security-body{width:100%;margin:0;gap:16px}
+.tenant-profile-ledger{background:var(--meridian-paper);border:1px solid var(--meridian-border);border-radius:24px;overflow:hidden;box-shadow:var(--meridian-panel-shadow);margin:0}
+.tenant-profile-ledger>div{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;gap:16px;border-bottom:1px solid var(--meridian-border)}
+.tenant-profile-ledger>div:last-child{border:0}.tenant-profile-ledger dt{font-size:12px;color:var(--meridian-muted);flex-shrink:0}.tenant-profile-ledger dd{font-size:14px;text-align:right;overflow-wrap:anywhere;font-weight:500;margin:0;min-width:0}
+.tenant-profile-actions{display:grid;gap:8px}
+.tenant-profile-action{display:flex;align-items:center;gap:8px;min-height:44px;text-align:left;width:100%;font-weight:600;border:1px solid var(--meridian-border);border-radius:16px;padding:12px 16px;background:var(--meridian-paper);color:var(--meridian-ink)}
+.tenant-profile-action>svg:first-child{color:var(--meridian-primary)}.tenant-profile-action>svg:last-child:not(:first-child){margin-left:auto;color:var(--meridian-muted)}
+.tenant-profile-action:hover{background:var(--meridian-rail)}.tenant-profile-action-danger,.tenant-profile-action-danger>svg:first-child{color:var(--meridian-danger)}
+.tenant-profile-extra{display:grid;gap:12px;border-radius:16px;border:1px solid var(--meridian-border);padding:12px 16px;background:var(--meridian-paper)}
+.tenant-profile-extra summary{cursor:pointer;font-weight:600;min-height:24px;color:var(--meridian-ink)}
+.tenant-profile-extra[open] summary{margin-bottom:12px}.tenant-profile-extra .tenant-profile-ledger{border-radius:12px;box-shadow:none}.tenant-profile-extra p{color:var(--meridian-muted);font-size:12px;margin:12px 0 0;line-height:1.6}
+@media(max-width:1023px){
+ .meridian-tenant-credentials .meridian-auth-art{display:none}
+ .meridian-tenant-credentials .meridian-tenant-mobile-key{display:block;width:52px;height:48px;padding:4px;border-radius:16px;background:var(--meridian-primary)}
+ .meridian-tenant-expired .meridian-auth-entry{padding-top:0}
+ .tenant-security-layout{max-width:480px;padding:16px;gap:16px}
+ .tenant-security-body{margin:0;gap:16px}
+ .tenant-security-card{padding:0;border:0;box-shadow:none;background:transparent;gap:16px}
+ .tenant-security-recovery .tenant-security-card{background:var(--meridian-paper);border:1px solid var(--meridian-border);box-shadow:var(--meridian-panel-shadow)}
+ .tenant-lock-long{display:none}.tenant-lock-short{display:inline}
+ .tenant-security-actions{flex-direction:column-reverse;gap:8px}.tenant-security-actions>*{flex:auto;width:100%}
+ .tenant-security-credit{padding-top:8px;border-top:1px solid var(--meridian-border)}
+}
+@media(max-width:480px){.tenant-security-profile .tenant-security-layout{padding:16px;max-width:390px}.tenant-security-profile .meridian-auth-brand{font-size:16px}.tenant-security-profile .meridian-auth-brand img{width:20px;height:20px}}
