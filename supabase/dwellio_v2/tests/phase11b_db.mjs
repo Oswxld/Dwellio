@@ -199,6 +199,7 @@ try{
       if(process.argv.includes('--sms')){
        const {smsCases}=await import('./phase14a_cases.mjs')
        await smsCases({db,read,id,q,rpc,role,test,reject,snap,today})
+       if(process.argv.includes("--automation")){const {automationCases}=await import("./phase14b_cases.mjs");await automationCases({db,read,id,q,rpc,role,test,reject,snap,today})}
       }
      }
     }

@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import './meridian-admin.css'
 
-type Offer = {code:string; name:string; amount:number; version:number; available:boolean; revision:string}
+type Offer = {per_tenant?:boolean;code:string; name:string; amount:number; version:number; available:boolean; revision:string}
 type Review = {id:string; invoice_id:string; amount:number; reason:string; created_at:string}
 type Account = {
   id:string; name:string; slug:string; ready:boolean; enabled:boolean; grace_days:number; revision:string|null
@@ -34,13 +34,13 @@ export function ChangeForm({editor,busy,save,close}:{editor:Editor; busy:boolean
   const withdrawing=editor.action==='withdraw'
   const [code,setCode]=useState(plan?.code??'')
   const [name,setName]=useState(plan?.name??'')
-  const [amount,setAmount]=useState(String(plan?.amount??''))
+  const [amount,setAmount]=useState(String((plan?.per_tenant?plan.amount:undefined)??''))
   const [enabled,setEnabled]=useState(org?.enabled??false)
   const [days,setDays]=useState(String(org?.grace_days??7))
   const [reason,setReason]=useState('')
   const [confirmed,setConfirmed]=useState(false)
   const unchanged=org?enabled===org.enabled&&Number(days)===org.grace_days:
-    !withdrawing&&plan?.available&&plan.name===name.trim()&&plan.amount===Number(amount)
+    !withdrawing&&plan?.available&&plan.per_tenant&&plan.name===name.trim()&&plan.amount===Number(amount)
   function submit(event:FormEvent){
     event.preventDefault()
     if(!confirmed||busy||unchanged||reason.trim().length<4)return
@@ -58,11 +58,11 @@ export function ChangeForm({editor,busy,save,close}:{editor:Editor; busy:boolean
         <label>Grace days after a paid period<input required min="0" max="90" type="number" value={days} onChange={e=>setDays(e.target.value)}/></label>
         <p>{enabled?'This can pause new records immediately if paid coverage and grace have ended. Rent collection stays available.':'Subscription restrictions will be off for this workspace.'}</p>
         {enabled&&!org.ready&&<p role="alert">Workspace setup must be complete and the organization active.</p>}
-      </>:withdrawing?<><strong>{plan?.name} · {money(plan?.amount??0)} per month</strong>
+      </>:withdrawing?<><strong>{plan?.name} · {money(plan?.amount??0)}{plan?.per_tenant?' per active tenant':''} per month</strong>
         <p>Remove this offer from new subscriptions and renewals. Existing invoices keep their original price.</p></>:<>
         <label>Plan code<input required readOnly={!!plan} pattern="[a-z][a-z0-9_]{1,39}" title="Use 2–40 lowercase letters, digits or underscores, starting with a letter" placeholder="starter" value={code} onChange={e=>setCode(e.target.value)}/></label>
         <label>Plan name<input required maxLength={120} value={name} onChange={e=>setName(e.target.value)}/></label>
-        <label>Monthly price in KSh<input required type="number" min="1" max="150000" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+        <label>Monthly KSh per active tenant (20–30)<input required type="number" min="20" max="30" value={amount} onChange={e=>setAmount(e.target.value)}/></label>
         <p>New subscriptions and renewals will see this price. Issued invoices stay unchanged.</p>
       </>}
       <label>Reason for change<input required minLength={4} maxLength={200} value={reason} onChange={e=>setReason(e.target.value)}/></label>
@@ -172,7 +172,7 @@ export default function MeridianAdminPage(){
       {!data.offers.length&&<p>No plan offers have been created.</p>}
       {data.offers.map(o=><article className="ma-plan" key={o.code}>
         <div><strong>{o.name}</strong><small>{o.code} · Version {o.version}</small></div>
-        <div>{money(o.amount)} / month<small>{o.available?'Available':'Withdrawn'}</small></div>
+        <div>{money(o.amount)}{o.per_tenant?' per active tenant':''} / month<small>{o.available?'Available':'Withdrawn'}</small></div>
         <button disabled={disabled} onClick={()=>open({action:'publish',offer:o})}>{o.available?'Change price or name':'Republish'}</button>
         {o.available&&<button disabled={disabled} onClick={()=>open({action:'withdraw',offer:o})}>Withdraw</button>}
       </article>)}

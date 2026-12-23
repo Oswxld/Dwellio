@@ -174,11 +174,13 @@ Deno.test("subscription catalogue and initial invoice enforce both gates, verifi
  const on=create(true,true)
  const ok=await request(on,"subscription_issue_initial",base);check(ok.status===200)
  check(calls[1].name==="subscription_issue_initial");check(calls[1].args.p_actor_id===actor&&calls[1].args.p_org===account&&calls[1].args.p_plan===channel&&calls[1].args.p_expected_start==="2026-12-23")
- for(const bad of [{amount:1},{actor_id:route},{period_end:"2099-01-01"},{confirmed:false},{expected_start:"2026-02-31"}]){
+ for(const bad of [{expected_tenants:0},{expected_tenants:1.1},{expected_tenants:"5"},{amount:1},{actor_id:route},{period_end:"2099-01-01"},{confirmed:false},{expected_start:"2026-02-31"}]){
   check((await request(on,"subscription_issue_initial",{...base,...bad})).status===400)
  }
  check((await request(on,"subscription_issue_initial",base,"invalid")).status===401)
  check(calls.length===2)
+ check((await request(on,"subscription_issue_initial",{...base,expected_tenants:5})).status===200)
+ check(calls[2].args.p_expected_tenants===5)
  const dbOff=await (await request(create(true,false),"subscription_catalog",{organization_id:account})).json()
  check(dbOff.catalog.invoice_enabled===false&&dbOff.catalog.can_issue_initial_invoice===false)
 });

@@ -122,11 +122,12 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    if(b.action==="subscription_issue_initial"||b.action==="subscription_renew"){
     const renew=b.action==="subscription_renew";
     if(!deps.subscriptionInvoiceEnabled)throw new HttpError(503,"Subscription invoicing is disabled");
-    if(Object.keys(b).some(k=>!["action","organization_id","plan_version_id","expected_start","confirmed",...(renew?["previous_invoice_id"]:[])].includes(k))
+    if(Object.keys(b).some(k=>!["action","organization_id","plan_version_id","expected_start","expected_tenants","confirmed",...(renew?["previous_invoice_id"]:[])].includes(k))
+     ||(b.expected_tenants!==undefined&&(typeof b.expected_tenants!=="number"||!Number.isSafeInteger(b.expected_tenants)||b.expected_tenants<1||b.expected_tenants>7500))
      ||b.confirmed!==true||typeof b.expected_start!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(b.expected_start)
      ||!Number.isFinite(Date.parse(b.expected_start))||new Date(b.expected_start).toISOString().slice(0,10)!==b.expected_start)
       throw new HttpError(400,"Confirm the selected subscription plan and billing dates");
-    return reply(200,{invoice:await call(b.action,{...(renew?{p_previous:requiredId(b.previous_invoice_id)}:{}),p_org:requiredId(b.organization_id),p_plan:requiredId(b.plan_version_id),p_expected_start:b.expected_start})});
+    return reply(200,{invoice:await call(b.action,{...(renew?{p_previous:requiredId(b.previous_invoice_id)}:{}),p_org:requiredId(b.organization_id),p_plan:requiredId(b.plan_version_id),p_expected_start:b.expected_start,...(b.expected_tenants!==undefined?{p_expected_tenants:b.expected_tenants}:{})})});
    }
    if(b.action==="subscription_account"){
     if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription request");

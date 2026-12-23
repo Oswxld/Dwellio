@@ -23,7 +23,8 @@ try{
   return html
  }
  assert.match(render({action:'publish'}),/New monthly plan/)
- assert.match(render({action:'publish',offer}),/value="600"/)
+ assert.match(render({action:'publish',offer}),/min="20" max="30" value=""/)
+ assert.match(render({action:'publish',offer:{...offer,amount:25,per_tenant:true}}),/min="20" max="30" value="25"/)
  assert.match(render({action:'withdraw',offer}),/Existing invoices keep their original price/)
  assert.match(render({action:'access',account}),/Grace days/)
  assert.match(render({action:'access',account:{...account,enabled:true,ready:false}}),/Workspace setup must be complete/)
