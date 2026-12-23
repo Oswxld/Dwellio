@@ -144,3 +144,14 @@ Deno.test("paged usage reporting uses verified actor, rejects spoofing and inval
  }
  check(f.calls.length===1);check(f.gets.length===0)
 });
+
+Deno.test("subscription summary is read-only, verified actor scoped and rejects client identity/price/coverage claims",async()=>{
+ const f=exceptionFixture({operator:false});
+ const res=await f.request("subscription_account",{organization_id:account});
+ check(res.status===200);check(f.calls.length===1&&f.calls[0].name==="subscription_account");
+ check(f.calls[0].args.p_actor_id===actor&&f.calls[0].args.p_org===account);
+ for(const bad of [{actor_id:route},{plan_id:channel},{amount:1},{has_paid_current_period:true},{customer_id:route}]){
+  check((await f.request("subscription_account",{organization_id:account,...bad})).status===400);
+ }
+ check(f.calls.length===1&&f.gets.length===0)
+});

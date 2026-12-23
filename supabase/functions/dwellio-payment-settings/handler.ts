@@ -63,6 +63,10 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
    }
+   if(b.action==="subscription_account"){
+    if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription request");
+    return reply(200,{account:await call("subscription_account",{p_org:requiredId(b.organization_id)})});
+   }
    if(b.action==="usage_account_page"){
     const statements=b.statement_offset??0,receipts=b.receipt_offset??0;
     if(Object.keys(b).some(k=>!["action","organization_id","statement_offset","receipt_offset"].includes(k))

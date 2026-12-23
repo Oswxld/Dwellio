@@ -27,6 +27,7 @@ Deno.serve(createPaymentSettingsHandler({
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
    if(name==="landlord_tenant_statement"&&[400,401,403,404].includes(status))throw new HttpError(status,status===400?"Invalid statement period or page":status===404?"Tenant not found":"Statement access denied");
+   if(name==="subscription_account"&&[400,401,403,404].includes(status))throw new HttpError(status,status===400?"Invalid subscription request":"Subscription account access denied");
    if(name==="financial_dashboard"&&[400,401,403,404].includes(status))throw new HttpError(status,status===400?"Select a valid billing month":"Financial dashboard access denied");
    if([400,401,403,404,409].includes(status)&&(/exception/.test(name)))throw new HttpError(status,status===409?"Exceptional confirmation blocked: check signed callback, provider evidence, receipt uniqueness and current property balance.":status===403?"Access denied":status===404?"Verified evidence unavailable":"Invalid receiving account evidence");
    if([400,401,403,404,409].includes(status)&&(/recovery/.test(name)))throw new HttpError(status,status===409?"Wait before checking again or refresh the recovery queue.":status===403?"Operations access required":status===404?"Recovery attempt unavailable":"Invalid recovery request");
