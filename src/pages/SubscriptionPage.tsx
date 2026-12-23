@@ -1,3 +1,4 @@
+import {useWorkspaceAccess} from '../lib/WorkspaceAccess'
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
 import {paymentSettings} from '../lib/paymentSettings'
@@ -20,6 +21,7 @@ function checkedCatalog(catalog:Catalog,org:string){
  return catalog
 }
 export default function SubscriptionPage({organizationId}:{organizationId:string}){
+ const {refresh:refreshAccess}=useWorkspaceAccess()
  const [data,setData]=useState<Catalog|null>(null),[revision,setRevision]=useState(0)
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [selected,setSelected]=useState(''),[confirmed,setConfirmed]=useState(false)
@@ -32,6 +34,8 @@ export default function SubscriptionPage({organizationId}:{organizationId:string
  },[organizationId,revision])
  const catalog=data?.organization_id===organizationId?data:null
  const account=catalog?.account,invoice=account?.current_period??account?.latest_invoice
+ const paid=account?.has_paid_current_period
+ useEffect(()=>{if(paid)refreshAccess()},[paid,refreshAccess])
  const expired=account?.status==='expired'
  const plan=catalog?.plans.find(p=>p.id===selected)
  // Poll the database only. Never initiate a prompt from an effect or a refresh.

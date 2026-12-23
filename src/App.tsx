@@ -18,6 +18,7 @@ import {
   useNavigate,
 } from 'react-router-dom'
 
+import { CreationGate, WorkspaceAccessProvider } from './lib/WorkspaceAccess'
 import { supabase } from './lib/supabase'
 
 import DwellioShell
@@ -210,15 +211,16 @@ function LandlordApp() {
   }
 
   return (
+    <WorkspaceAccessProvider key={organizationId} organizationId={organizationId}>
     <Routes>
       <Route
         path="/tenants/new"
         element={
-          <TenantOnboardingPage
+          <CreationGate><TenantOnboardingPage
             organizationId={organizationId}
             onCancel={() => navigate('/tenants')}
             onComplete={() => navigate('/tenants')}
-          />
+          /></CreationGate>
         }
       />
 
@@ -284,6 +286,7 @@ function LandlordApp() {
         />
       </Route>
     </Routes>
+    </WorkspaceAccessProvider>
   )
 }
 

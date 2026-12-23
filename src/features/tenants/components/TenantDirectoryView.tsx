@@ -1,3 +1,4 @@
+import { useWorkspaceAccess } from '../../../lib/WorkspaceAccess'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { TenantProfile } from '../data/tenantManagementRepository'
@@ -9,6 +10,7 @@ type Props = { profiles: TenantProfile[] }
 type Attention = { id: string; title: string; context: string; kind: string; icon: string; href: string; tone: 'mint'|'amber'|'rose' }
 
 export default function TenantDirectoryView({ profiles }: Props) {
+  const {canCreate} = useWorkspaceAccess()
   const [query, setQuery] = useState('')
   const [propertyFilter, setPropertyFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -97,9 +99,9 @@ export default function TenantDirectoryView({ profiles }: Props) {
           <h1 className="ts-page-title">Tenants <span className="ts-title-accent">& Residents</span></h1>
           <p className="ts-subtitle">The people behind your properties, all in one place.</p>
         </div>
-        <Link to="/tenants/new" className="ts-button ts-button--primary">
+        {canCreate && <Link to="/tenants/new" className="ts-button ts-button--primary">
           <Icon name="person_add"/> Add tenant <Icon name="arrow_forward"/>
-        </Link>
+        </Link>}
       </header>
 
       <div className="ts-metrics">
@@ -183,12 +185,12 @@ export default function TenantDirectoryView({ profiles }: Props) {
           <div className="ts-empty-state">
             <span className="ts-empty-state-icon"><Icon name={profiles.length ? 'manage_search' : 'person_add'}/></span>
             <h3>{profiles.length ? 'No matching tenants' : 'Your tenant directory is ready'}</h3>
-            <p>{profiles.length ? 'Try clearing or changing your search filters.' : 'Onboard a resident to start managing their tenancy.'}</p>
+            <p>{profiles.length ? 'Try clearing or changing your search filters.' : !canCreate ? 'No tenants to display.' : 'Onboard a resident to start managing their tenancy.'}</p>
             {profiles.length ? (
               <button className="ts-button ts-button--secondary" onClick={() => {setQuery('');setPropertyFilter('all');setStatusFilter('all')}}>
                 <Icon name="restart_alt"/> Clear filters
               </button>
-            ) : <Link to="/tenants/new" className="ts-button ts-button--primary">Add first tenant</Link>}
+            ) : canCreate && <Link to="/tenants/new" className="ts-button ts-button--primary">Add first tenant</Link>}
           </div>
         ) : (
           <div className="ts-table-scroll">
@@ -226,4 +228,5 @@ export default function TenantDirectoryView({ profiles }: Props) {
     </div>
   )
 }
+
 

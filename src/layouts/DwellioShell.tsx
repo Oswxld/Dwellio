@@ -1,3 +1,4 @@
+import { WorkspaceNotice } from '../lib/WorkspaceAccess'
 import { Suspense, useEffect, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -114,6 +115,7 @@ export default function DwellioShell({user, organizationId}: Props) {
             </div>
           </div>
         </header>
+        <WorkspaceNotice/>
         <Suspense fallback={<PageSkeleton variant={activeNav === 'Billing' ? 'billing' : 'dashboard'}/>}>
           <Outlet/>
         </Suspense>

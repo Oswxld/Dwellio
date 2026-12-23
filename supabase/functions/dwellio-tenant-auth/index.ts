@@ -12,6 +12,7 @@ const allowedOrigins=new Set(configuredOrigins);
 const safeErrors:Record<string,{status:number;message:string}>={
   PT400:{status:400,message:"Invalid request"},
   PT401:{status:401,message:"Invalid credentials or expired session"},
+  PT402:{status:402,message:"New records are paused. Check the Dwellio subscription."},
   PT403:{status:403,message:"Access denied or password change required"},
   PT404:{status:404,message:"Record not found"},
   PT409:{status:409,message:"Record or payment unavailable. Refresh your balance or contact management if a payment is still being verified."},
@@ -70,4 +71,5 @@ if(mode==="test"||mode==="live"){
   }};
 }
 Deno.serve(createTenantHandler({rpc,getLandlordId,allowedOrigins,passwords,checkout}));
+
 

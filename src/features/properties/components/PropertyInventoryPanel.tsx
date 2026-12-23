@@ -1,3 +1,4 @@
+import { useWorkspaceAccess } from '../../../lib/WorkspaceAccess'
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import PropertyStructureWizard from './PropertyStructureWizard'
@@ -40,6 +41,7 @@ function unitStatus(status: PropertyUnit['status']) {
 
 export default function PropertyInventoryPanel({ propertyId, initialData, onUnitAdded, initialAction }: Props) {
   const navigate = useNavigate()
+  const {canCreate} = useWorkspaceAccess()
   const [structure, setStructure] = useState(initialData)
   const [mode, setMode] = useState<Action>(initialAction === 'unit' ? 'unit' : null)
   const [bundleMode, setBundleMode] = useState<'building' | 'floor' | null>(
@@ -183,7 +185,7 @@ export default function PropertyInventoryPanel({ propertyId, initialData, onUnit
             Monitor the property's units, vacancies and building structure.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {canCreate && <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => setBundleMode('building')}
             className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-xs font-semibold text-[#1e6a59] shadow-sm">
             + Building & floor with units
@@ -197,7 +199,7 @@ export default function PropertyInventoryPanel({ propertyId, initialData, onUnit
             <span className="material-symbols-outlined text-[18px]">add</span>
             Add unit
           </button>
-        </div>
+        </div>}
       </div>
 
       {success && <div role="status" className="rounded-xl border border-[#bee8ce] bg-[#e7f7ee] px-4 py-3 text-sm text-[#005142]">{success}</div>}
@@ -344,7 +346,7 @@ export default function PropertyInventoryPanel({ propertyId, initialData, onUnit
         />
       )}
 
-      {bundleMode && <PropertyStructureWizard
+      {canCreate && bundleMode && <PropertyStructureWizard
         key={bundleMode}
         mode={bundleMode}
         propertyId={propertyId}
@@ -353,7 +355,7 @@ export default function PropertyInventoryPanel({ propertyId, initialData, onUnit
         onSaved={bundleSaved}
       />}
 
-      {mode === 'unit' && (
+      {canCreate && mode === 'unit' && (
         <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#10211c]/50 p-0 backdrop-blur-sm sm:items-center sm:p-6">
           <section aria-label="Add unit" role="dialog" aria-modal="true"
             className="max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-[#edfdf3] shadow-2xl sm:rounded-2xl">
@@ -417,3 +419,4 @@ export default function PropertyInventoryPanel({ propertyId, initialData, onUnit
     </section>
   )
 }
+

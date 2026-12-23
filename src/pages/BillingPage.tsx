@@ -1,3 +1,4 @@
+import { useWorkspaceAccess } from '../lib/WorkspaceAccess'
 import {
   useCallback,
   useEffect,
@@ -171,6 +172,7 @@ const steps: Array<{
 ]
 
 export default function BillingPage() {
+  const {canCreate} = useWorkspaceAccess()
   const [properties, setProperties] = useState<BillingProperty[]>([])
   const [propertyId, setPropertyId] = useState('')
   const [cycles, setCycles] = useState<BillingCycle[]>([])
@@ -225,7 +227,7 @@ export default function BillingPage() {
     : currentMonth
   const isPastMonth = selectedMonth < currentMonth
   const canGoBack = selectedMonth > earliestMonth
-  const canCreateCycle = !isPastMonth && selectedMonth >= earliestMonth
+  const canCreateCycle = canCreate && !isPastMonth && selectedMonth >= earliestMonth
 
   const currentStepNumber =
     steps.find(item => item.id === step)?.number ?? 1
@@ -848,7 +850,7 @@ export default function BillingPage() {
             <div className="max-w-3xl p-7 sm:p-9">
               <div className="inline-flex items-center gap-2 rounded-full bg-[#a8f1db]/45 px-3 py-1 text-xs font-semibold text-[#005142]">
                 <span className="h-2 w-2 rounded-full bg-[#1e6a59]" />
-                Ready to start
+                {canCreate?'Ready to start':'New cycles paused'}
               </div>
 
               <h2 className="mt-4 text-2xl font-semibold text-[#111e19]">
@@ -857,7 +859,7 @@ export default function BillingPage() {
               <p className="mt-2 max-w-2xl text-sm leading-6 text-[#424845]">
                 {canCreateCycle
                   ? 'Creating the cycle opens a draft billing period. Nothing is invoiced or sent to tenants yet.'
-                  : 'This past month has no billing cycle. Past billing cycles cannot be created retroactively.'}
+                  : !canCreate ? 'Check your workspace subscription before creating a billing cycle.' : 'This past month has no billing cycle. Past billing cycles cannot be created retroactively.'}
               </p>
 
               {canCreateCycle && <button
@@ -1756,3 +1758,4 @@ function Metric({
     </div>
   )
 }
+

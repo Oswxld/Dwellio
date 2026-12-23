@@ -1,3 +1,4 @@
+import { useWorkspaceAccess } from '../lib/WorkspaceAccess'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { useNavigate } from 'react-router-dom'
@@ -70,6 +71,7 @@ const quickActions: QuickAction[] = [
 
 export default function DashboardPage({ user, organizationId }: Props) {
   const navigate = useNavigate()
+  const {canCreate} = useWorkspaceAccess()
   const [month, setMonth] = useState(kenyaMonth)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [properties, setProperties] = useState<DashboardProperty[]>([])
@@ -196,12 +198,12 @@ export default function DashboardPage({ user, organizationId }: Props) {
         </div>
         <div className="welcome-actions">
           <div className="quick-add-wrapper">
-            <button className="quick-add-button" type="button"
+            <button disabled={!canCreate} className="quick-add-button disabled:opacity-50" type="button"
               aria-expanded={quickAddOpen}
               onClick={() => setQuickAddOpen(open => !open)}>
               <span>＋</span> Add
             </button>
-            {quickAddOpen && (
+            {canCreate && quickAddOpen && (
               <div className="quick-add-menu">
                 <div className="quick-add-menu-header">
                   <strong>Create new</strong>
@@ -392,7 +394,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
           </div>
         </section>
       </div>
-      {quickAddKind && <DashboardQuickAddFlow
+      {canCreate && quickAddKind && <DashboardQuickAddFlow
         key={quickAddKind}
         kind={quickAddKind}
         organizationId={organizationId}
