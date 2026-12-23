@@ -3,16 +3,18 @@ import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { destination,paymentSettings,type OpsRoute } from '../lib/paymentSettings'
 import UsageOperationsPanel from './UsageOperationsPanel'
+import PaymentRecoveryPanel from './PaymentRecoveryPanel'
 import './payment-settings.css'
 export default function PaymentOperationsPage(){
  const [queue,setQueue]=useState<OpsRoute[]>([]),[selected,setSelected]=useState('')
  const [enabled,setEnabled]=useState(false),[allowed,setAllowed]=useState(false),[loading,setLoading]=useState(true)
  const [evidence,setEvidence]=useState(''),[verified,setVerified]=useState(false),[channel,setChannel]=useState('')
+ const [recoveryEnabled,setRecoveryEnabled]=useState(false)
  const [importEnabled,setImportEnabled]=useState(false),[billingEnabled,setBillingEnabled]=useState(false)
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
  async function refresh(){
-  const a=await paymentSettings<{operator:boolean;registration_enabled:boolean;usage_import_enabled:boolean;usage_billing_enabled:boolean}>('access')
-  setAllowed(a.operator);setEnabled(a.registration_enabled);setImportEnabled(a.usage_import_enabled);setBillingEnabled(a.usage_billing_enabled)
+  const a=await paymentSettings<{operator:boolean;registration_enabled:boolean;usage_import_enabled:boolean;usage_billing_enabled:boolean;recovery_enabled:boolean}>('access')
+  setAllowed(a.operator);setEnabled(a.registration_enabled);setImportEnabled(a.usage_import_enabled);setBillingEnabled(a.usage_billing_enabled);setRecoveryEnabled(a.recovery_enabled===true)
   if(!a.operator){setQueue([]);return}
   const q=await paymentSettings<{routes:OpsRoute[]}>('queue')
   setQueue(q.routes);setSelected(s=>q.routes.some(r=>r.route_id===s)?s:q.routes[0]?.route_id??'')
@@ -48,6 +50,7 @@ export default function PaymentOperationsPage(){
       <button className="primary" type="button" disabled={!enabled||busy||(!route.provider_channel_id&&!channel.trim())} onClick={()=>void act('reconcile')}>Verify existing channel & activate</button>
     </>}
    </article>}
+   <PaymentRecoveryPanel enabled={recoveryEnabled}/>
    <UsageOperationsPanel importEnabled={importEnabled} billingEnabled={billingEnabled}/>
   </>}
  </main>

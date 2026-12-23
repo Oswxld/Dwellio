@@ -1,12 +1,17 @@
 import { createPaymentSettingsHandler,HttpError } from "./handler.ts";
 import { ChannelClient } from "../_shared/palpluss_channels.ts";
 import { UsageHistoryClient } from "../_shared/palpluss_usage.ts";
+import { PalPlussClient } from "../_shared/palpluss.ts";
 const url=Deno.env.get("SUPABASE_URL")?.replace(/\/$/,""),anon=Deno.env.get("SUPABASE_ANON_KEY"),service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 if(!url||!anon||!service)throw Error("Supabase configuration missing");
 const allowed=new Set((Deno.env.get("DWELLIO_ALLOWED_ORIGINS")??"").split(",").map(v=>v.trim()).filter(Boolean));
 const enabled=Deno.env.get("PALPLUSS_CHANNEL_REGISTRATION_ENABLED")==="true";
 const usageEnabled=Deno.env.get("PALPLUSS_USAGE_IMPORT_ENABLED")==="true";
+const recoveryEnabled=Deno.env.get("PALPLUSS_RECOVERY_ENABLED")==="true";
+const recoveryClient=recoveryEnabled?new PalPlussClient(Deno.env.get("PALPLUSS_API_KEY")??"",Deno.env.get("PALPLUSS_CALLBACK_URL")??""):undefined;
+if(recoveryClient&&recoveryClient.mode!=="live")throw Error("Recovery requires a live PalPluss key");
 Deno.serve(createPaymentSettingsHandler({
+ recovery:recoveryClient?{getTransaction:id=>recoveryClient.getTransaction(id)}:undefined,
  origins:allowed,provider:enabled?new ChannelClient(Deno.env.get("PALPLUSS_API_KEY")??""):undefined,
  billingEnabled:Deno.env.get("PALPLUSS_USAGE_BILLING_ENABLED")==="true",
  rentReversalsEnabled:Deno.env.get("DWELLIO_RENT_REVERSALS_ENABLED")==="true",
@@ -20,6 +25,7 @@ Deno.serve(createPaymentSettingsHandler({
   const r=await fetch(url+"/rest/v1/rpc/dwellio_v2_"+name,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
+   if([400,401,403,404,409].includes(status)&&(/recovery/.test(name)))throw new HttpError(status,status===409?"Wait before checking again or refresh the recovery queue.":status===403?"Operations access required":status===404?"Recovery attempt unavailable":"Invalid recovery request");
    if([400,401,403,404,409].includes(status)&&(/rent_reversal/.test(name)))throw new HttpError(status,status===409?"Reversal already recorded, reference in use, or original invoice balance requires reconciliation.":status===403?"Only this organisation’s owner or admin may record a reversal.":status===404?"Verified rent receipt not found":"Invalid reversal request");
    if([400,401,403,404,409].includes(status)&&(/usage/.test(name)))throw new HttpError(status,status===409?"Usage operation blocked. Check scan coverage, unresolved evidence, chronological statements or duplicate receipt.":status===403?"Access denied":status===404?"Usage record not found":"Invalid usage request");
    if([400,401,403,404,409].includes(status))throw new HttpError(status,status===409?(name==="import_usage_page"?"Wallet entry conflicts with existing evidence; review required":"Destination is unavailable or has unresolved registration/payment activity"):status===403?"Access denied":status===404?"Destination not found":"Invalid request");

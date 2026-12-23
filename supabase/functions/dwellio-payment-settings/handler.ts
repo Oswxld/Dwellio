@@ -1,5 +1,6 @@
 import { ChannelClient, identifier, object, type Target, type Channel } from "../_shared/palpluss_channels.ts";
 import { UsageHistoryClient,walletCursor } from "../_shared/palpluss_usage.ts";
+import type { StkTransaction } from "../_shared/palpluss.ts";
 type Json=Record<string,unknown>;
 export class HttpError extends Error {constructor(public status:number,message:string){super(message)}}
 type Dependencies={
@@ -10,6 +11,7 @@ type Dependencies={
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
  rentReversalsEnabled?:boolean;
+ recovery?:{getTransaction:(id:string)=>Promise<StkTransaction>};
 };
 const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
 const field=(x:unknown,max:number)=>{if(typeof x!=="string"||x.trim().length<1||x.trim().length>max)throw new HttpError(400,"Invalid details");return x.trim()};
@@ -35,7 +37,7 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    const actor=requiredId(await deps.authenticate(auth.slice(7)));
    const b=await body(req);
    const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
-   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled,rent_reversals_enabled:!!deps.rentReversalsEnabled});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled,rent_reversals_enabled:!!deps.rentReversalsEnabled,recovery_enabled:!!deps.recovery});
    if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
    if(b.action==="submit"){
     const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
@@ -72,6 +74,18 @@ export function createPaymentSettingsHandler(deps:Dependencies){
      p_reversal_reference:ref,p_reversed_at:b.reversed_at,p_verification_reference:field(b.verification_reference,200)})});
    }
    if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
+   if(b.action==="recovery_queue")return reply(200,{attempts:await call("recovery_queue")});
+   if(b.action==="recovery_check"){
+    if(!deps.recovery)throw new HttpError(503,"Live recovery is disabled");
+    if(Object.keys(b).some(k=>!["action","attempt_id"].includes(k)))throw new HttpError(400,"Only the attempt identifier is accepted");
+    const attempt=requiredId(b.attempt_id),work=object(await call("recovery_claim",{p_attempt_id:attempt}));
+    if(work.attempt_id!==attempt)throw Error("Mismatched recovery claim");
+    if(work.outcome!=="checking")return reply(200,{result:{outcome:work.outcome}});
+    const check=requiredId(work.check_id),txn=requiredId(work.transaction_id);
+    let query:StkTransaction|null=null;
+    try{const tx=await deps.recovery.getTransaction(txn);if(tx.id===txn&&tx.mode==="live")query=tx}catch{/* provider unavailable; never resend */}
+    return reply(200,{result:await call("recovery_finish",{p_check_id:check,p_query:query})});
+   }
    if(b.action==="usage_ops_overview")return reply(200,{overview:await call("usage_ops_overview",{p_search:b.search===undefined||b.search===""?"":field(b.search,120)})});
    if(b.action==="usage_scan_begin"){
     if(!deps.usage)throw new HttpError(503,"Live wallet import is disabled");
