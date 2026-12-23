@@ -11,6 +11,7 @@ type Dependencies={
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
  rentReversalsEnabled?:boolean;
+ exceptionEnabled?:boolean;
  recovery?:{getTransaction:(id:string)=>Promise<StkTransaction>};
 };
 const requiredId=(value:unknown)=>{try{return identifier(value)}catch{throw new HttpError(400,"Invalid identifier")}};
@@ -37,7 +38,7 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    const actor=requiredId(await deps.authenticate(auth.slice(7)));
    const b=await body(req);
    const call=(name:string,args:Json={})=>deps.rpc(name,{p_actor_id:actor,...args});
-   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled,rent_reversals_enabled:!!deps.rentReversalsEnabled,recovery_enabled:!!deps.recovery});
+   if(b.action==="access")return reply(200,{operator:await call("payment_ops_access")===true,registration_enabled:!!deps.provider,usage_import_enabled:!!deps.usage,usage_billing_enabled:!!deps.billingEnabled,rent_reversals_enabled:!!deps.rentReversalsEnabled,recovery_enabled:!!deps.recovery,exception_enabled:!!deps.recovery&&!!deps.exceptionEnabled});
    if(b.action==="list")return reply(200,{properties:await call("landlord_payment_routes",{p_org:requiredId(b.organization_id)})});
    if(b.action==="submit"){
     const type=b.type;if(type!=="PAYBILL"&&type!=="TILL_NUMBER")throw new HttpError(400,"Select Paybill or Till");
@@ -73,7 +74,32 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     return reply(200,{reversal:await call("record_rent_reversal",{p_org:requiredId(b.organization_id),p_payment_id:requiredId(b.payment_id),
      p_reversal_reference:ref,p_reversed_at:b.reversed_at,p_verification_reference:field(b.verification_reference,200)})});
    }
+   if(b.action==="exception_owner_queue")return reply(200,{attempts:await call("exception_owner_queue",{p_org:requiredId(b.organization_id)})});
+   if(b.action==="exception_confirm"){
+    if(!deps.exceptionEnabled||!deps.recovery)throw new HttpError(503,"Exceptional recovery is disabled");
+    if(b.verified_receiving_account!==true||Object.keys(b).some(k=>!["action","organization_id","check_id","receipt","verification_reference","verified_receiving_account"].includes(k)))throw new HttpError(400,"Confirm actual receipt in your receiving account");
+    const org=requiredId(b.organization_id),check=requiredId(b.check_id),receipt=field(b.receipt,32).toUpperCase(),evidence=field(b.verification_reference,200);
+    if(!/^[A-Z0-9]{6,32}$/.test(receipt)||receipt.startsWith("TEST")||evidence.length<4)throw new HttpError(400,"Invalid receiving account evidence");
+    const work=object(await call("exception_owner_work",{p_org:org,p_check_id:check}));
+    if(work.check_id!==check)throw Error("Mismatched exception work");
+    if(work.already_recorded===true){
+     if(work.receipt!==receipt)throw new HttpError(409,"Existing confirmation conflicts");
+     return reply(200,{payment:{payment_id:requiredId(work.payment_id),already_recorded:true}});
+    }
+    const id=requiredId(work.transaction_id),query=await deps.recovery.getTransaction(id);
+    if(query.id!==id||query.mode!=="live")throw Error("Mismatched provider result");
+    return reply(200,{payment:await call("exception_confirm",{p_org:org,p_check_id:check,p_receipt:receipt,p_verification:evidence,p_query:query})});
+   }
    if(await call("payment_ops_access")!==true)throw new HttpError(403,"Operations access required");
+   if(b.action==="exception_begin"){
+    if(!deps.exceptionEnabled||!deps.recovery)throw new HttpError(503,"Exceptional recovery is disabled");
+    if(Object.keys(b).some(k=>!["action","attempt_id","candidate_id"].includes(k)))throw new HttpError(400,"Only attempt and candidate identifiers are accepted");
+    const work=object(await call("exception_begin",{p_attempt_id:requiredId(b.attempt_id),p_candidate_id:b.candidate_id==null||b.candidate_id===""?null:requiredId(b.candidate_id)}));
+    const check=requiredId(work.check_id),id=requiredId(work.transaction_id);
+    let query:StkTransaction|null=null;
+    try{const tx=await deps.recovery.getTransaction(id);if(tx.id===id&&tx.mode==="live")query=tx}catch{}
+    return reply(200,{result:await call("exception_verify",{p_check_id:check,p_query:query})});
+   }
    if(b.action==="recovery_queue")return reply(200,{attempts:await call("recovery_queue")});
    if(b.action==="recovery_check"){
     if(!deps.recovery)throw new HttpError(503,"Live recovery is disabled");

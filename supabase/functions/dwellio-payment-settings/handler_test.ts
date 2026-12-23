@@ -61,3 +61,41 @@ Deno.test("channel transport pins endpoint, excludes default, matches get detail
  check(calls[0].body?.accountNumber==="RENT");
  let failed=false;try{await client.get(channel,{...target,shortcode:"999999"})}catch{failed=true}check(failed);
 });
+
+
+function exceptionFixture(opts:{operator?:boolean;enabled?:boolean;ownerBlocked?:boolean;providerFails?:boolean;replay?:boolean}={}){
+ const calls:{name:string;args:Record<string,unknown>}[]=[];const gets:string[]=[];
+ const tx={id:channel,providerAccountId:account,channelId:route,status:"SUCCESS",amount:500,currency:"KES" as const,phone:"254712345678",reference:"RENT-REFERENCE",type:"STK_PUSH",receipt:"RECEIPTABC",resultCode:"0",providerRequestId:null,providerCheckoutId:null,mode:"live" as const};
+ const handler=createPaymentSettingsHandler({origins:new Set(["https://fixture.example"]),authenticate:async()=>actor,exceptionEnabled:opts.enabled??true,
+  recovery:{getTransaction:async id=>{gets.push(id);if(opts.providerFails)throw Error("network");return tx}},
+  rpc:async(name,args)=>{calls.push({name,args});check(args.p_actor_id===actor);
+   if(name==="payment_ops_access")return opts.operator??true;
+   if(name==="exception_begin")return {check_id:route,transaction_id:channel};
+   if(name==="exception_owner_work"){if(opts.ownerBlocked)throw new HttpError(403,"Forbidden");return opts.replay?{check_id:route,already_recorded:true,receipt:"RECEIPTABC",payment_id:account}:{check_id:route,transaction_id:channel}}
+   return {};
+  }});
+ const request=(action:string,args:Record<string,unknown>)=>handler(new Request("https://fixture.example/api",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer valid"},body:JSON.stringify({action,...args})}));
+ return {request,calls,gets,tx};
+}
+const ownerEvidence={organization_id:account,check_id:route,receipt:"receiptabc",verification_reference:"Verified statement",verified_receiving_account:true};
+Deno.test("exception operator permission and disabled flag block provider requests",async()=>{
+ for(const opts of [{operator:false},{enabled:false}]){const f=exceptionFixture(opts);check((await f.request("exception_begin",{attempt_id:route})).status===(opts.operator===false?403:503));check(f.gets.length===0)}
+});
+Deno.test("exception verification only queries server-authorized candidate and records provider response",async()=>{
+ const f=exceptionFixture();check((await f.request("exception_begin",{attempt_id:route,candidate_id:account,amount:500})).status===400);
+ check((await f.request("exception_begin",{attempt_id:route,candidate_id:account})).status===200);
+ check(f.gets.length===1&&f.gets[0]===channel);check(f.calls.at(-1)?.name==="exception_verify"&&f.calls.at(-1)?.args.p_query===f.tx);
+ const g=exceptionFixture({providerFails:true});check((await g.request("exception_begin",{attempt_id:route})).status===200);check(g.calls.at(-1)?.args.p_query===null);
+});
+Deno.test("receiving-owner authorization and explicit evidence required before GET",async()=>{
+ const f=exceptionFixture({ownerBlocked:true});check((await f.request("exception_confirm",ownerEvidence)).status===403);check(f.gets.length===0);
+ const g=exceptionFixture();check((await g.request("exception_confirm",{...ownerEvidence,verified_receiving_account:false})).status===400);
+ check((await g.request("exception_confirm",{...ownerEvidence,amount:500})).status===400);check(g.gets.length===0);
+ check((await g.request("exception_confirm",ownerEvidence)).status===200);
+ check(g.gets[0]===channel&&g.calls[0].name==="exception_owner_work"&&g.calls.at(-1)?.args.p_receipt==="RECEIPTABC"&&g.calls.at(-1)?.args.p_query===g.tx);
+});
+Deno.test("failed fresh GET never confirms; same evidence replay requires no GET",async()=>{
+ const f=exceptionFixture({providerFails:true});check((await f.request("exception_confirm",ownerEvidence)).status===503);check(!f.calls.some(c=>c.name==="exception_confirm"));
+ const g=exceptionFixture({replay:true});check((await g.request("exception_confirm",{...ownerEvidence,receipt:"OTHER123"})).status===409);
+ const res=await g.request("exception_confirm",ownerEvidence);check(res.status===200&&(await res.json()).payment.already_recorded===true);check(g.gets.length===0);
+});

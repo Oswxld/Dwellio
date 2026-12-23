@@ -11,6 +11,7 @@ const recoveryEnabled=Deno.env.get("PALPLUSS_RECOVERY_ENABLED")==="true";
 const recoveryClient=recoveryEnabled?new PalPlussClient(Deno.env.get("PALPLUSS_API_KEY")??"",Deno.env.get("PALPLUSS_CALLBACK_URL")??""):undefined;
 if(recoveryClient&&recoveryClient.mode!=="live")throw Error("Recovery requires a live PalPluss key");
 Deno.serve(createPaymentSettingsHandler({
+ exceptionEnabled:Deno.env.get("PALPLUSS_EXCEPTION_RECOVERY_ENABLED")==="true",
  recovery:recoveryClient?{getTransaction:id=>recoveryClient.getTransaction(id)}:undefined,
  origins:allowed,provider:enabled?new ChannelClient(Deno.env.get("PALPLUSS_API_KEY")??""):undefined,
  billingEnabled:Deno.env.get("PALPLUSS_USAGE_BILLING_ENABLED")==="true",
@@ -25,6 +26,7 @@ Deno.serve(createPaymentSettingsHandler({
   const r=await fetch(url+"/rest/v1/rpc/dwellio_v2_"+name,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
+   if([400,401,403,404,409].includes(status)&&(/exception/.test(name)))throw new HttpError(status,status===409?"Exceptional confirmation blocked: check signed callback, provider evidence, receipt uniqueness and current property balance.":status===403?"Access denied":status===404?"Verified evidence unavailable":"Invalid receiving account evidence");
    if([400,401,403,404,409].includes(status)&&(/recovery/.test(name)))throw new HttpError(status,status===409?"Wait before checking again or refresh the recovery queue.":status===403?"Operations access required":status===404?"Recovery attempt unavailable":"Invalid recovery request");
    if([400,401,403,404,409].includes(status)&&(/rent_reversal/.test(name)))throw new HttpError(status,status===409?"Reversal already recorded, reference in use, or original invoice balance requires reconciliation.":status===403?"Only this organisation’s owner or admin may record a reversal.":status===404?"Verified rent receipt not found":"Invalid reversal request");
    if([400,401,403,404,409].includes(status)&&(/usage/.test(name)))throw new HttpError(status,status===409?"Usage operation blocked. Check scan coverage, unresolved evidence, chronological statements or duplicate receipt.":status===403?"Access denied":status===404?"Usage record not found":"Invalid usage request");
