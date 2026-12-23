@@ -100,5 +100,56 @@ try{
   await role('postgres')
   assert.deepEqual(await snap(),before)
  })
+ if(process.argv.includes('--settlement')){
+  await db.exec(read('../phase11c.sql'))
+  const bRow=(await q('select * from dwellio_private.subscription_payment_attempts where id=$1',[b.attempt_id]))[0]
+  const aRow=(await q('select * from dwellio_private.subscription_payment_attempts where id=$1',[a.attempt_id]))[0]
+  const cb=(row,n,receipt,event='transaction.success')=>({event:'transaction.updated',event_type:event,livemode:true,transaction:{id:id(n),type:'STK',status:event.split('.')[1].toUpperCase(),amount:row.amount,currency:'KES',tenant_id:row.provider_account_id,channel_id:row.provider_channel_id,external_reference:row.account_reference,phone_number:row.phone_number,mpesa_receipt:receipt,result_code:'0'}})
+  const ingest=(name,payload,mode='live')=>rpc('subscription_ingest_event',name,payload.transaction.id,mode,payload.event_type,payload,'a'.repeat(64))
+  const settle=(name,tx)=>rpc('subscription_settle_event',name,tx)
+  const good=cb(bRow,702,'FIXTURE702'),proof={...response(bRow,702),receipt:'FIXTURE702',resultCode:'0'}
+  await test('subscription inbox service-only, ignores test/rent, stores matching event once',async()=>{
+   for(const r of ['anon','authenticated']){await role(r);await reject(()=>ingest('evt-good',good),'42501')}
+   await role('service_role')
+   assert.equal((await ingest('evt-test',good,'test')).outcome,'ignored')
+   assert.equal((await ingest('evt-rent',{...good,transaction:{...good.transaction,external_reference:'DW123456789A'}})).outcome,'ignored')
+   assert.equal((await ingest('evt-good',good)).outcome,'stored')
+   assert.equal((await ingest('evt-good',good)).outcome,'stored')
+   await reject(()=>ingest('evt-good',{...good,transaction:{...good.transaction,amount:499}}),'PT409')
+   assert.equal((await rpc('subscription_event_work','evt-good')).transaction_id,id(702))
+   assert.equal((await settle('evt-good',proof)).outcome,'settlement_not_configured')
+   await role('postgres')
+   await q('update dwellio_private.subscription_checkout_settings set settlement_actor_id=$1',[id(3)])
+  })
+  await test('mismatched query cannot settle; authenticated fresh success records exactly one Meridian receipt',async()=>{
+   await role('service_role')
+   const bad=cb(aRow,701,'FIXTURE701')
+   await ingest('evt-bad',bad)
+   assert.equal((await settle('evt-bad',{...response(aRow,701),receipt:'FIXTURE701',resultCode:'0',channelId:id(500)})).outcome,'needs_review')
+   assert.equal((await settle('evt-good',{...proof,status:'PENDING'})).outcome,'awaiting_provider')
+   assert.equal((await settle('evt-good',proof)).outcome,'confirmed')
+   assert.equal((await settle('evt-good',proof)).outcome,'no_work')
+   await ingest('evt-good-duplicate',good)
+   assert.equal((await settle('evt-good-duplicate',proof)).outcome,'duplicate')
+   assert.equal((await rpc('subscription_account',id(2),id(11))).has_paid_current_period,true)
+   assert.equal((await rpc('subscription_account',id(1),id(10))).has_paid_current_period,false)
+   await role('postgres')
+   assert.equal((await q('select count(*)::int n from meridian_billing.payment_events'))[0].n,1)
+  })
+  await test('reversal callback preserves receipt and flags review; transaction fees are Meridian overhead',async()=>{
+   await role('service_role')
+   const reversed=cb(bRow,702,'FIXTURE702','transaction.reversed')
+   await ingest('evt-reversed',reversed)
+   assert.equal((await settle('evt-reversed',{...proof,status:'REVERSED'})).outcome,'needs_review')
+   await role('postgres')
+   assert.equal((await q('select count(*)::int n from meridian_billing.payment_events'))[0].n,1)
+   await q("insert into dwellio_private.palpluss_usage_events(wallet_entry_id,provider_transaction_id,entry_type,category,direction,currency,amount,occurred_at) values($1,$2,'STK_FEE','charge','DEBIT','KES',2.5,now())",[id(900),id(702)])
+   const fee=(await q('select attribution,organization_id from dwellio_private.palpluss_usage_classification where wallet_entry_id=$1',[id(900)]))[0]
+   assert.equal(fee.attribution,'meridian_overhead');assert.equal(fee.organization_id,null)
+   const after=await snap()
+   // Only the new subscription ledger receives a payment.
+   assert.deepEqual(after.slice(0,8),before.slice(0,8))
+  })
+ }
  console.log('TOTAL',passed,'PASSED')
 }catch(e){console.error(e.message,e.code,e.detail,e.where,e.stack);process.exitCode=1}finally{await db.close()}
