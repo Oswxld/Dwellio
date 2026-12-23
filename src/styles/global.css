@@ -470,3 +470,16 @@
     animation: none;
   }
 }
+
+
+/* Phase 09A: financial figures within the existing dashboard layout. */
+.finance-breakdown{display:flex;flex-wrap:wrap;gap:12px 24px;padding:12px 16px;background:#eef4f1;border-radius:10px;color:#53685d;font-size:11px}
+.finance-breakdown strong{margin-left:5px;color:#173d2e;font-variant-numeric:tabular-nums}
+.finance-cash-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:14px}
+.finance-arrears-card{display:grid;grid-template-columns:1.5fr 1fr 1fr;align-items:center;gap:16px;padding:18px 20px;margin-bottom:15px}
+.finance-arrears-card h2{font-size:16px;margin:0}.finance-arrears-card p{color:#737875;font-size:11px;margin:4px 0 0}.finance-arrears-card small{color:#65766c;font-size:11px}.finance-arrears-card strong{display:block;font-size:20px;font-weight:800;font-family:Manrope,sans-serif;overflow-wrap:anywhere}
+.finance-undated{grid-column:1/-1}.finance-property-card{margin-bottom:15px}.finance-table-wrap{overflow:auto;max-width:100%;padding:10px 20px 18px}.finance-table{width:100%;border-collapse:collapse;font-size:12px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.finance-table th,.finance-table td{padding:12px 10px;border-bottom:1px solid #e4ebe7}.finance-table th:first-child{text-align:left;white-space:normal;min-width:140px;max-width:230px;overflow-wrap:anywhere}.finance-table thead th{font-size:10px;color:#64766b}.finance-table tbody tr:last-child td,.finance-table tbody tr:last-child th{border-bottom:0}
+.finance-property-link{text-align:left;color:#205f4c;font-weight:700}.finance-property-link:hover{text-decoration:underline}.finance-table small{font-size:10px;color:#82633e;display:block}.finance-empty{padding:16px 20px;color:#718078;font-size:12px}
+@media(max-width:760px){.finance-cash-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.finance-arrears-card{grid-template-columns:1fr 1fr}.finance-arrears-card>div:first-child{grid-column:1/-1}.finance-table-wrap{padding:10px 12px 16px}}
+@media(max-width:500px){.finance-cash-grid,.finance-arrears-card{grid-template-columns:1fr}.finance-arrears-card>div:first-child{grid-column:auto}}

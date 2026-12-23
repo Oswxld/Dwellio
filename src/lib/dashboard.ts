@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { paymentSettings } from './paymentSettings'
 import type { DashboardProperty, DashboardSummary } from '../types/dashboard'
 
 export async function getDashboardSummary(organizationId: string): Promise<DashboardSummary> {
@@ -24,58 +25,65 @@ export async function getDashboardProperties(organizationId: string): Promise<Da
   return (data ?? []) as DashboardProperty[]
 }
 
-export type DashboardFinancials = {
-  period_start: string
+
+export type PropertyFinancials = {
+  property_id: string
+  property_name: string
+  archived: boolean
   invoice_count: number
+  expected: number
+  collected: number
+  outstanding: number
+  arrears: number
+  total_outstanding: number
+  balance_mismatch_count: number
+  collection_rate: number | null
+}
+
+export type DashboardFinancials = {
+  organization_id: string
+  period_start: string
+  as_of: string
+  currency: 'KES'
+  invoice_count: number
+  assessed: number
+  credits: number
+  deposits: number
   expected: number
   outstanding: number
   collected: number
+  collection_rate: number | null
+  balance_mismatch_count: number
+  total_outstanding: number
+  arrears: number
+  undated_outstanding: number
+  cash_received: number
+  cash_reversed: number
+  cash_net: number
+  receipt_count: number
+  reversal_count: number
+  properties: PropertyFinancials[]
 }
 
-/** Same finalized monthly billing-cycle basis as Billing > Total invoiced. */
-export async function getDashboardFinancials(
-  organizationId: string,
-  month: string,
-): Promise<DashboardFinancials> {
-  const periodStart = `${month}-01`
-  const { data, error, status, statusText } = await supabase.rpc(
-    'get_landlord_dashboard_financials',
-    {
-      p_organization_id: organizationId,
-      p_period_start: periodStart,
-    },
-  )
-  if (error) {
-    console.error('[Dashboard financials] Supabase RPC failed', {
-      rpc: 'get_landlord_dashboard_financials',
-      organizationId,
-      periodStart,
-      httpStatus: status,
-      statusText,
-      code: error.code,
-      message: error.message,
-      details: error.details,
-      hint: error.hint,
-      rawError: error,
-    })
-    throw error
+const numericFields = ['invoice_count','expected','collected','outstanding','arrears','total_outstanding','balance_mismatch_count'] as const
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+const validRate = (value: unknown) => value === null || (isNumber(value) && value >= 0 && value <= 100)
+
+/** Current invoice-cohort balances and separate calendar cash flow. No legacy fallback. */
+export async function getDashboardFinancials(organizationId: string, month: string): Promise<DashboardFinancials> {
+  const periodStart = month + '-01'
+  const {financials: result} = await paymentSettings<{financials: DashboardFinancials}>('financial_dashboard',{
+    organization_id: organizationId, month: periodStart,
+  })
+  if (!result || result.organization_id !== organizationId || result.period_start !== periodStart ||
+      result.currency !== 'KES' || !/^\d{4}-\d{2}-\d{2}$/.test(result.as_of) ||
+      !numericFields.every(field => isNumber(result[field])) ||
+      !(['assessed','credits','deposits','undated_outstanding','cash_received','cash_reversed','cash_net','receipt_count','reversal_count'] as const)
+        .every(field => isNumber(result[field])) ||
+      !validRate(result.collection_rate) || !Array.isArray(result.properties) ||
+      !result.properties.every(p => p && typeof p.property_id === 'string' && typeof p.property_name === 'string' &&
+        typeof p.archived === 'boolean' && numericFields.every(field => isNumber(p[field])) && validRate(p.collection_rate))) {
+    throw new Error('The financial report returned incomplete or inconsistent data.')
   }
-  if (!data) {
-    console.error('[Dashboard financials] RPC returned no data', {
-      organizationId,
-      periodStart,
-      status,
-      statusText,
-      data,
-    })
-    throw new Error('The financial dashboard returned no data.')
-  }
-  const result = data as DashboardFinancials
-  return {
-    ...result,
-    invoice_count: Number(result.invoice_count),
-    expected: Number(result.expected),
-    outstanding: Number(result.outstanding),
-    collected: Number(result.collected),
-  }
+  return result
 }

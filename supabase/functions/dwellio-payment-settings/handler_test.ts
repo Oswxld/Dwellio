@@ -99,3 +99,21 @@ Deno.test("failed fresh GET never confirms; same evidence replay requires no GET
  const g=exceptionFixture({replay:true});check((await g.request("exception_confirm",{...ownerEvidence,receipt:"OTHER123"})).status===409);
  const res=await g.request("exception_confirm",ownerEvidence);check(res.status===200&&(await res.json()).payment.already_recorded===true);check(g.gets.length===0);
 });
+
+Deno.test("financial report derives actor from verified JWT, accepts only org and month, performs no provider operations",async()=>{
+ const calls:{name:string;args:Record<string,unknown>}[]=[];
+ const report={organization_id:account,period_start:"2026-12-01",expected:100};
+ const handler=createPaymentSettingsHandler({origins:new Set(["https://fixture.example"]),
+  authenticate:async jwt=>{if(jwt!=="valid")throw new HttpError(401,"Invalid");return actor},
+  rpc:async(name,args)=>{calls.push({name,args});if(args.p_org!==account)throw new HttpError(403,"Forbidden");return report}});
+ const request=(args:Record<string,unknown>,jwt="valid")=>handler(new Request("https://fixture.example/api",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+jwt},body:JSON.stringify({action:"financial_dashboard",...args})}));
+ const valid={organization_id:account,month:"2026-12-01"};
+ check((await request(valid,"not-valid")).status===401);
+ check((await request({...valid,p_actor_id:account})).status===400);
+ check((await request({...valid,month:"2026-13-01"})).status===400);
+ check((await request({...valid,organization_id:"bad"})).status===400);
+ check(calls.length===0);
+ const res=await request(valid);check(res.status===200&&(await res.json()).financials.expected===100);
+ check(calls.length===1&&calls[0].name==="financial_dashboard"&&calls[0].args.p_actor_id===actor&&calls[0].args.p_month==="2026-12-01");
+ check((await request({...valid,organization_id:channel})).status===403);
+});

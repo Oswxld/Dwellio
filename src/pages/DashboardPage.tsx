@@ -73,7 +73,8 @@ export default function DashboardPage({ user, organizationId }: Props) {
   const [month, setMonth] = useState(kenyaMonth)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [properties, setProperties] = useState<DashboardProperty[]>([])
-  const [financials, setFinancials] = useState<DashboardFinancials | null>(null)
+  const [loadedFinancials, setFinancials] = useState<DashboardFinancials | null>(null)
+  const financials = loadedFinancials?.organization_id === organizationId && loadedFinancials.period_start === month + '-01' ? loadedFinancials : null
   const [loadingPortfolio, setLoadingPortfolio] = useState(true)
   const [loadingMoney, setLoadingMoney] = useState(true)
   const [portfolioError, setPortfolioError] = useState('')
@@ -81,6 +82,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [quickAddKind, setQuickAddKind] = useState<QuickAddKind | null>(null)
   const [portfolioRevision, setPortfolioRevision] = useState(0)
+  const [financeRevision, setFinanceRevision] = useState(0)
 
   // Keep the portfolio separate from financial data: a missing financial
   // migration must never hide all the other real estate information.
@@ -128,7 +130,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
           ? caught as { message?: string; code?: string; details?: string; hint?: string }
           : null
         console.error('[Dashboard] Failed to load financial figures', {
-          rpc: 'get_landlord_dashboard_financials',
+          rpc: 'dwellio_v2_financial_dashboard',
           organizationId,
           month,
           code: detail?.code,
@@ -147,7 +149,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
       })
       .finally(() => { if (alive) setLoadingMoney(false) })
     return () => { alive = false }
-  }, [organizationId, month])
+  }, [organizationId, month, financeRevision])
 
   const occupancy = useMemo(() => (
     summary && Number(summary.unit_count) > 0
@@ -271,38 +273,74 @@ export default function DashboardPage({ user, organizationId }: Props) {
       <section aria-label="Financial overview">
         <div className="flex flex-wrap items-end justify-between gap-3 mt-8 mb-1">
           <div>
-            <span className="section-kicker">FINANCIAL OVERVIEW</span>
-            <h2 className="mt-1 text-lg font-bold text-[#10211c]">
-              Finalized invoices · {labelMonth(month)}
-            </h2>
-            <p className="mt-1 text-xs text-[#737875]">
-              Across all your properties · Matches Billing's Total invoiced for this month.
-            </p>
+            <h2 className="mt-1 text-lg font-bold text-[#10211c]">Invoice collections · {labelMonth(month)}</h2>
+            <p className="mt-1 text-xs text-[#737875]">Finalized invoices for this billing month, using their current balances. Carried-forward arrears are counted only on the original invoice.</p>
           </div>
-          <label className="flex items-center gap-2 text-xs font-semibold text-[#42594d]">
-            Billing month
-            <input type="month" aria-label="Select dashboard billing month" value={month}
-              max={kenyaMonth()} onChange={e => { if (e.target.value) setMonth(e.target.value) }}
-              className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-[#10211c]"/>
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-[#42594d]">
+              Billing month
+              <input type="month" aria-label="Select dashboard billing month" value={month}
+                max={kenyaMonth()} min="2000-01" onChange={e => { if (e.target.value && e.target.value <= kenyaMonth()) setMonth(e.target.value) }}
+                className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-[#10211c]"/>
+            </label>
+            <button type="button" className="ghost-button" disabled={loadingMoney} onClick={() => setFinanceRevision(v=>v+1)}>Refresh financials</button>
+          </div>
         </div>
+        {financials && financials.balance_mismatch_count > 0 && <div role="alert" className="dashboard-alert" style={{marginTop:12}}>
+          {number(financials.balance_mismatch_count)} invoice balance(s) require reconciliation. Collection rates are withheld where the recorded balances differ from the underlying ledger.
+        </div>}
         <div className="metric-grid">
-          <MetricCard label="Expected this month"
+          <MetricCard label="Net expected"
             value={loadingMoney||!financials?'—':money(financials.expected)}
-            sub={loadingMoney?'Loading invoices':!financials?'Unable to load':`${number(financials.invoice_count)} finalized invoices`}
+            sub={loadingMoney?'Loading invoices':!financials?'Unable to load':`${number(financials.invoice_count)} finalized invoices · after credits and deposits`}
             icon="◈" muted={!financials}/>
-          <MetricCard label="Collected"
+          <MetricCard label="Cash allocated"
             value={loadingMoney||!financials?'—':money(financials.collected)}
-            sub="Expected minus outstanding" icon="↗" muted={!financials}/>
+            sub="Payments applied to these invoices, net of recorded reversals" icon="↗" muted={!financials}/>
           <MetricCard label="Outstanding"
             value={loadingMoney||!financials?'—':money(financials.outstanding)}
-            sub="Unpaid balance on this month's invoices" icon="!" muted={!financials}/>
-          <MetricCard label="Occupancy"
-            value={loadingPortfolio||!summary?'—':`${occupancy}%`}
-            sub={loadingPortfolio?'Loading units':!summary?'Unable to load':
-              `${number(summary.occupied_units)} of ${number(summary.unit_count)} units occupied`}
-            icon="▦"/>
+            sub="Current unpaid balance of these invoices" icon="!" muted={!financials}/>
+          <MetricCard label="Collection rate"
+            value={loadingMoney||financials?.collection_rate==null?'—':`${financials.collection_rate.toLocaleString('en-KE')}%`}
+            sub="Share of net expected covered by cash" icon="%" muted={!financials}/>
         </div>
+        {financials && !loadingMoney && <div className="finance-breakdown">
+          <span>Receivables + debits <strong>{money(financials.assessed)}</strong></span>
+          <span>Credits <strong>{money(financials.credits)}</strong></span>
+          <span>Deposit offsets <strong>{money(financials.deposits)}</strong></span>
+        </div>}
+        <div className="flex flex-wrap items-end justify-between gap-3 mt-5 mb-1">
+          <div><h2 className="text-lg font-bold text-[#10211c]">Cash flow · {labelMonth(month)}</h2>
+            <p className="mt-1 text-xs text-[#737875]">Receipts and deductions by transaction date, independent of the invoice billing month.</p></div>
+        </div>
+        <div className="metric-grid finance-cash-grid">
+          <MetricCard label="Gross receipts" value={loadingMoney||!financials?'—':money(financials.cash_received)}
+            sub={financials?`${number(financials.receipt_count)} completed receipt(s)`:'Recorded payments'} icon="↗" muted={!financials}/>
+          <MetricCard label="Recorded reversals" value={loadingMoney||!financials?'—':money(financials.cash_reversed)}
+            sub={financials?`${number(financials.reversal_count)} landlord-recorded deduction(s)`:'Recorded deductions'} icon="↘" muted={!financials}/>
+          <MetricCard label="Net cash" value={loadingMoney||!financials?'—':money(financials.cash_net)}
+            sub="Gross receipts less recorded reversals" icon="◈" muted={!financials}/>
+        </div>
+        <div className="dashboard-card finance-arrears-card">
+          <div><h2>Portfolio arrears</h2><p>As of {financials?.as_of ?? 'today'} · all unpaid invoices past their due date</p></div>
+          <div><small>Overdue balance</small><strong>{loadingMoney||!financials?'—':money(financials.arrears)}</strong></div>
+          <div><small>Total outstanding</small><strong>{loadingMoney||!financials?'—':money(financials.total_outstanding)}</strong></div>
+          {!!financials?.undated_outstanding && <p className="finance-undated">{money(financials.undated_outstanding)} outstanding has no due date and is excluded from arrears.</p>}
+        </div>
+        <section className="dashboard-card finance-property-card">
+          <div className="card-heading"><div><h2>Property performance</h2><p className="mt-1 text-xs text-[#737875]">Selected invoice month · arrears across all periods today</p></div></div>
+          {loadingMoney ? <p className="finance-empty">Loading property financials…</p> : !financials ? <p className="finance-empty">Property financials are unavailable.</p> :
+            financials.properties.length === 0 ? <p className="finance-empty">No property financial records.</p> :
+            <div className="finance-table-wrap"><table className="finance-table">
+              <thead><tr><th scope="col">Property</th><th scope="col">Net expected</th><th scope="col">Cash allocated</th><th scope="col">Outstanding</th><th scope="col">Collection rate</th><th scope="col">Total arrears</th></tr></thead>
+              <tbody>{financials.properties.map(p=><tr key={p.property_id}>
+                <th scope="row">{p.archived ? <span>{p.property_name} <small>(inactive)</small></span> :
+                  <button type="button" className="finance-property-link" onClick={()=>navigate(`/properties/${p.property_id}`)}>{p.property_name}</button>}</th>
+                <td>{money(p.expected)}</td><td>{money(p.collected)}</td><td>{money(p.outstanding)}</td>
+                <td>{p.collection_rate==null?'—':`${p.collection_rate.toLocaleString('en-KE')}%`}{p.balance_mismatch_count>0&&<small> Review needed</small>}</td><td>{money(p.arrears)}</td>
+              </tr>)}</tbody>
+            </table></div>}
+        </section>
       </section>
 
       <div className="dashboard-columns">
@@ -380,3 +418,4 @@ function StatusRow({label,value,className}:{
     <span><i className={className}/>{label}</span><strong>{number(value)}</strong>
   </div>
 }
+

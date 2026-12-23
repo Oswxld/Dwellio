@@ -1,0 +1,88 @@
+"""Local mocked dashboard smoke test. Never connects to a real Supabase project."""
+import base64, json, os, subprocess, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+root = Path(__file__).resolve().parents[3]
+base = 'http://127.0.0.1:4189'
+actor = '00000000-0000-4000-8000-000000000001'
+org = '00000000-0000-4000-8000-000000000010'
+prop = '00000000-0000-4000-8000-000000000050'
+user = {'id':actor,'email':'fixture@example.test','aud':'authenticated','role':'authenticated','app_metadata':{},'user_metadata':{},'created_at':'2025-01-01T00:00:00Z'}
+def part(data):
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip('=')
+token = part({'alg':'HS256','typ':'JWT'})+'.'+part({'sub':actor,'exp':int(time.time())+3600,'role':'authenticated'})+'.fixture'
+session = {'access_token':token,'refresh_token':'fixture-refresh','token_type':'bearer','expires_in':3600,'expires_at':int(time.time())+3600,'user':user}
+state = {'calls':[], 'fail':False, 'mismatch':False, 'errors':[]}
+def reply(route, data, status=200):
+    route.fulfill(status=status,content_type='application/json',headers={'Access-Control-Allow-Origin':base,'Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS'},body=json.dumps(data))
+def mock(route):
+    req = route.request
+    if req.method == 'OPTIONS': return reply(route,{})
+    if '/rest/v1/rpc/get_landlord_dashboard_summary' in req.url:
+        return reply(route,{'organization_id':org,'organization_name':'Fixture','property_count':1,'building_count':1,'floor_count':1,'unit_count':4,'occupied_units':3,'vacant_units':1,'reserved_units':0,'maintenance_units':0,'unavailable_units':0,'staff_count':1})
+    if '/rest/v1/properties?' in req.url:
+        return reply(route,[{'id':prop,'name':'Fixture Plaza','address':'Fixture address','city':'Nairobi','county':'Nairobi'}])
+    if '/functions/v1/dwellio-payment-settings' in req.url:
+        b=req.post_data_json
+        assert set(b)=={'action','organization_id','month'} and b['organization_id']==org and b['action']=='financial_dashboard'
+        assert req.headers['authorization']=='Bearer '+token
+        state['calls'].append(b)
+        if state['fail']: return reply(route,{'error':'Report unavailable'},503)
+        mismatch = int(state['mismatch'])
+        row={'property_id':prop,'property_name':'Fixture Plaza','archived':False,'invoice_count':1,'expected':1250,'collected':100,'outstanding':1150,'arrears':1500,'total_outstanding':2650,'balance_mismatch_count':mismatch,'collection_rate':None if mismatch else 8}
+        data=dict(row,organization_id=org,period_start=b['month'],as_of='2026-12-23',currency='KES',assessed=1550,credits=200,deposits=100,undated_outstanding=0,cash_received=100,cash_reversed=500,cash_net=-400,receipt_count=1,reversal_count=1,properties=[row])
+        return reply(route,{'financials':data})
+    state['errors'].append('Unexpected API: '+req.url)
+    return reply(route,{},400)
+html=root/'phase09a-fixture.html'
+entry=root/'phase09a-fixture.tsx'
+assert not html.exists() and not entry.exists()
+server=None
+try:
+    html.write_text('<div id="root"></div><script type="module" src="/phase09a-fixture.tsx"></script>')
+    entry.write_text("import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter}from'react-router-dom';import DashboardPage from './src/pages/DashboardPage';import './src/styles/global.css';createRoot(document.getElementById('root')!).render(<MemoryRouter><DashboardPage user={"+json.dumps(user)+"} organizationId='"+org+"'/></MemoryRouter>);")
+    env=dict(os.environ,VITE_SUPABASE_URL='https://fixture.supabase.example',VITE_SUPABASE_ANON_KEY='fixture-public-key')
+    server=subprocess.Popen(['npm','run','dev','--','--host','127.0.0.1','--port','4189','--strictPort'],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(base+'/phase09a-fixture.html',timeout=1).close()
+            break
+        except OSError: time.sleep(.3)
+    else: raise RuntimeError('Local Vite did not start')
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'),headless=True,args=['--no-sandbox'])
+        page=browser.new_page(viewport={'width':390,'height':844})
+        page.add_init_script("localStorage.setItem('sb-fixture-auth-token',"+json.dumps(json.dumps(session))+")")
+        page.route('https://fixture.supabase.example/**',mock)
+        page.on('pageerror',lambda e:state['errors'].append(str(e)))
+        page.goto(base+'/phase09a-fixture.html')
+        expect(page.locator('.metric-card').filter(has_text='Cash allocated').first.get_by_text('KSh 100.00',exact=True)).to_be_visible()
+        expect(page.locator('.metric-card').filter(has_text='Net cash').get_by_text('KSh -400.00',exact=True)).to_be_visible()
+        expect(page.get_by_role('table').get_by_role('row').nth(1)).to_contain_text('8%')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+        page.set_viewport_size({'width':1280,'height':900})
+        expect(page.get_by_role('heading',name='Property performance')).to_be_visible()
+        page.get_by_label('Select dashboard billing month').fill('2025-12')
+        expect(page.get_by_role('heading',name='Invoice collections · December 2025')).to_be_visible()
+        expect(page.get_by_role('table')).to_be_visible()
+        assert state['calls'][-1]['month']=='2025-12-01'
+        state['mismatch']=True
+        page.get_by_role('button',name='Refresh financials').click()
+        expect(page.get_by_role('alert').filter(has_text='require reconciliation')).to_be_visible()
+        expect(page.get_by_role('table')).to_contain_text('Review needed')
+        state['fail']=True
+        page.get_by_role('button',name='Refresh financials').click()
+        expect(page.get_by_role('alert').filter(has_text='Report unavailable')).to_be_visible()
+        expect(page.get_by_text('Property financials are unavailable.')).to_be_visible()
+        expect(page.get_by_role('table')).to_have_count(0)
+        assert not state['errors'],state['errors']
+        browser.close()
+    print('PASS dashboard browser: mobile and desktop, monthly cohort, negative cash, property table, month selection, reconciliation warning and error state')
+finally:
+    if server:
+        server.terminate()
+        try: server.wait(timeout=5)
+        except subprocess.TimeoutExpired: server.kill()
+    html.unlink(missing_ok=True)
+    entry.unlink(missing_ok=True)

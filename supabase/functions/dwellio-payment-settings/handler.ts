@@ -47,6 +47,10 @@ export function createPaymentSettingsHandler(deps:Dependencies){
       p_account:type==="PAYBILL"?field(b.account_number,64):null,p_merchant_name:field(b.merchant_name,120)})});
    }
    if(b.action==="assign")return reply(200,{route:await call("assign_payment_destination",{p_property_id:requiredId(b.property_id),p_source_id:requiredId(b.source_id)})});
+   if(b.action==="financial_dashboard"){
+    if(Object.keys(b).some(k=>!["action","organization_id","month"].includes(k))||typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a valid billing month");
+    return reply(200,{financials:await call("financial_dashboard",{p_org:requiredId(b.organization_id),p_month:b.month})});
+   }
    if(b.action==="usage_preview"){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});

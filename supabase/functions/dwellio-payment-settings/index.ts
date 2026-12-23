@@ -26,6 +26,7 @@ Deno.serve(createPaymentSettingsHandler({
   const r=await fetch(url+"/rest/v1/rpc/dwellio_v2_"+name,{method:"POST",headers:{apikey:service,Authorization:"Bearer "+service,"Content-Type":"application/json"},
    body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
   if(!r.ok){const err=await r.json().catch(()=>({}));const status=Number(String(err.code??"").replace(/^PT/,""));
+   if(name==="financial_dashboard"&&[400,401,403,404].includes(status))throw new HttpError(status,status===400?"Select a valid billing month":"Financial dashboard access denied");
    if([400,401,403,404,409].includes(status)&&(/exception/.test(name)))throw new HttpError(status,status===409?"Exceptional confirmation blocked: check signed callback, provider evidence, receipt uniqueness and current property balance.":status===403?"Access denied":status===404?"Verified evidence unavailable":"Invalid receiving account evidence");
    if([400,401,403,404,409].includes(status)&&(/recovery/.test(name)))throw new HttpError(status,status===409?"Wait before checking again or refresh the recovery queue.":status===403?"Operations access required":status===404?"Recovery attempt unavailable":"Invalid recovery request");
    if([400,401,403,404,409].includes(status)&&(/rent_reversal/.test(name)))throw new HttpError(status,status===409?"Reversal already recorded, reference in use, or original invoice balance requires reconciliation.":status===403?"Only this organisation’s owner or admin may record a reversal.":status===404?"Verified rent receipt not found":"Invalid reversal request");
