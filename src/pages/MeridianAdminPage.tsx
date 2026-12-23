@@ -1,3 +1,4 @@
+import MeridianRevenue from './MeridianRevenue'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
@@ -76,7 +77,7 @@ export function ChangeForm({editor,busy,save,close}:{editor:Editor; busy:boolean
 
 export default function MeridianAdminPage(){
   const [data,setData]=useState<Data|null>(null)
-  const [tab,setTab]=useState<'Accounts'|'Plans'|'Activity'>('Accounts')
+  const [tab,setTab]=useState<'Accounts'|'Revenue'|'Plans'|'Activity'>('Accounts')
   const [query,setQuery]=useState({filter:'all' as Filter,search:'',offset:0})
   const [search,setSearch]=useState('')
   const [edit,setEdit]=useState<Editor|null>(null)
@@ -127,12 +128,13 @@ export default function MeridianAdminPage(){
         <button disabled={disabled} onClick={refresh}>Refresh</button>
         <button disabled={busy} onClick={()=>void supabase.auth.signOut()}>Sign out</button></div>
     </header>
-    {data&&<nav aria-label="Administration">{(['Accounts','Plans','Activity'] as const).map(t=>
+    {data&&<nav aria-label="Administration">{(['Accounts','Revenue','Plans','Activity'] as const).map(t=>
       <button key={t} disabled={disabled} aria-pressed={tab===t} onClick={()=>{setTab(t);setEdit(null);setError('');setNotice('')}}>{t}</button>)}</nav>}
     {error&&<p role="alert" className="ma-error">{error}</p>}
     {notice&&<p role="status" className="ma-notice">{notice}</p>}
     {loading&&<p role="status">Loading administration…</p>}
     {data&&edit&&<div tabIndex={-1} ref={editorRef}><ChangeForm editor={edit} save={save} busy={busy} close={()=>{setEdit(null);setError('')}}/></div>}
+    {data&&!edit&&tab==='Revenue'&&<MeridianRevenue refreshKey={query}/>}
     {data&&!edit&&tab==='Accounts'&&<>
       <div className="ma-totals">{(['all','paid','expired','review'] as const).map(key=>
         <button key={key} disabled={disabled} aria-pressed={key===query.filter} onClick={()=>{setSearch('');setQuery({filter:key,offset:0,search:''})}}>

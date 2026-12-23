@@ -193,6 +193,10 @@ try{
     if(process.argv.includes('--admin')){
      const {adminCases}=await import('./phase13a_cases.mjs')
      await adminCases({db,read,id,q,rpc,role,test,reject,snap})
+     if(process.argv.includes('--revenue')){
+      const {revenueCases}=await import('./phase13b_cases.mjs')
+      await revenueCases({db,read,id,q,rpc,role,test,reject,snap,today})
+     }
     }
    }
   }

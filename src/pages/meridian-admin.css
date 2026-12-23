@@ -44,3 +44,27 @@
  .ma-root button,.ma-root a{padding:9px 11px;font-size:13px}
  .ma-root footer span{width:100%}
 }
+.ma-root .mr-cash{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ma-root .mr-cash div{display:flex;flex-direction:column;gap:8px;padding:18px;border:1px solid #dce6df;background:white;border-radius:14px;overflow-wrap:anywhere}
+.ma-root .mr-cash div:first-child{background:#134438;color:white}
+.ma-root .mr-cash div:first-child small{color:#c3f0e0}
+.ma-root .mr-cash strong{font-size:clamp(17px,1.5vw,23px);font-variant-numeric:tabular-nums}
+.ma-root .mr-month{display:grid;grid-template-columns:90px 1fr minmax(145px,auto);align-items:center;gap:14px;font-size:14px}
+.ma-root .mr-month strong{text-align:right;font-variant-numeric:tabular-nums}
+.ma-root .mr-track{height:12px;position:relative;border-radius:5px;background:#edf3ef;overflow:hidden}
+.ma-root .mr-track.signed::after{content:'';position:absolute;left:50%;height:100%;width:1px;background:#496b60}
+.ma-root .mr-track i{position:absolute;top:0;height:100%;border-radius:4px}
+.ma-root .mr-scroll{overflow:auto}
+.ma-root .mr-scroll table{width:100%;font-size:14px;text-align:left;font-variant-numeric:tabular-nums}
+.ma-root .mr-scroll :is(th,td){padding:12px;border-bottom:1px solid #dce6df;min-width:125px;vertical-align:top}
+.ma-root .mr-scroll th{background:#f4f8f6;font-size:13px;color:#36564d}
+.ma-root .mr-scroll td:first-child{font-weight:600}
+.ma-root .mr-statement{display:grid;gap:12px}
+.ma-root .mr-statement textarea{width:100%;resize:vertical;border:1px solid #bdcec5;border-radius:10px;padding:12px;font:14px/1.6 monospace}
+.ma-root .mr-statement button{justify-self:start}
+@media(max-width:850px){.ma-root .mr-cash{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){
+ .ma-root .mr-cash div{padding:12px}
+ .ma-root .mr-month{grid-template-columns:1fr 1.5fr;gap:6px}
+ .ma-root .mr-track{grid-column:1/-1;grid-row:2;height:9px}
+}
