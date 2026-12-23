@@ -136,14 +136,22 @@ export class PalPlussClient {
       throw new ProviderError(409,"DESTINATION_CHANGED",false);
   }
   async initiate(intent:StkIntent):Promise<StkTransaction> {
+    return this.initiateFor(intent,"rent");
+  }
+  async initiateSubscription(intent:StkIntent):Promise<StkTransaction> {
+    if(this.mode!=="live"||intent.mode!=="live")throw new Error("Subscription transport requires a verified live route");
+    return this.initiateFor(intent,"subscription");
+  }
+  private async initiateFor(intent:StkIntent,purpose:"rent"|"subscription"):Promise<StkTransaction> {
     if(intent.mode!==this.mode||intent.route.mode!==this.mode) throw new Error("Payment mode mismatch");
-    if(!Number.isInteger(intent.amount)||intent.amount<1||intent.amount>150000||!/^DW[0-9A-F]{10}$/.test(intent.reference))
+    const referencePattern=purpose==="rent"?/^DW[0-9A-F]{10}$/:/^MS[0-9A-F]{10}$/;
+    if(!Number.isInteger(intent.amount)||intent.amount<1||intent.amount>150000||!referencePattern.test(intent.reference))
       throw new Error("Invalid payment intent");
     const attemptId=id(intent.attemptId), phone=normalizeKenyanPhone(intent.phone);
     // Recheck the exact channel right before the request. No default fallback.
     await this.verifyRoute(intent.route);
     const result=await this.request("/payments/stk","POST",{
-      amount:intent.amount,phone,accountReference:intent.reference,transactionDesc:"Dwellio rent",callbackUrl:this.callback,
+      amount:intent.amount,phone,accountReference:intent.reference,transactionDesc:purpose==="rent"?"Dwellio rent":"Dwellio subscription",callbackUrl:this.callback,
       ...(this.mode==="live"?{channelId:intent.route.channelId}:{}),
     },attemptId);
     const tx=transaction(result,this.mode);
@@ -157,3 +165,4 @@ export class PalPlussClient {
     return tx;
   }
 }
+
