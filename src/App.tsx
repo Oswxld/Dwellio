@@ -55,6 +55,7 @@ const MpesaSettingsPage = lazy(
 )
 
 const UsageBillingPage = lazy(() => import('./pages/UsageBillingPage'))
+const SubscriptionPage = lazy(() => import('./pages/SubscriptionPage'))
 
 export default function App() {
   const location = useLocation()
@@ -264,6 +265,7 @@ function LandlordApp() {
           element={<PropertyDetailsPage organizationId={organizationId} />}
         />
 
+        <Route path="settings/subscription" element={<SubscriptionPage key={organizationId} organizationId={organizationId} />} />
         <Route path="settings/usage" element={<UsageBillingPage key={organizationId} organizationId={organizationId} />} />
 
         <Route

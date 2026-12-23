@@ -155,3 +155,30 @@ Deno.test("subscription summary is read-only, verified actor scoped and rejects 
  }
  check(f.calls.length===1&&f.gets.length===0)
 });
+
+Deno.test("subscription catalogue and initial invoice enforce both gates, verified actor and exact plan/date fields",async()=>{
+ const calls:{name:string;args:Record<string,unknown>}[]=[]
+ const create=(enabled:boolean,dbEnabled:boolean)=>createPaymentSettingsHandler({origins:new Set(["https://fixture.example"]),
+  authenticate:async jwt=>{if(jwt!=="valid")throw new HttpError(401,"Invalid token");return actor},
+  subscriptionInvoiceEnabled:enabled,rpc:async(name,args)=>{calls.push({name,args});
+   if(name==="subscription_catalog")return {invoice_enabled:dbEnabled,can_issue_initial_invoice:dbEnabled,plans:[]};
+   return {invoice_id:route,already_issued:false}
+  }})
+ const request=(handler:ReturnType<typeof create>,action:string,args:Record<string,unknown>,jwt="valid")=>handler(new Request("https://fixture.example/api",{
+  method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+jwt},body:JSON.stringify({action,...args})}))
+ const base={organization_id:account,plan_version_id:channel,expected_start:"2026-12-23",confirmed:true}
+ const off=create(false,true)
+ const cat=await (await request(off,"subscription_catalog",{organization_id:account})).json()
+ check(cat.catalog.invoice_enabled===false&&cat.catalog.can_issue_initial_invoice===false)
+ check((await request(off,"subscription_issue_initial",base)).status===503);check(calls.length===1)
+ const on=create(true,true)
+ const ok=await request(on,"subscription_issue_initial",base);check(ok.status===200)
+ check(calls[1].name==="subscription_issue_initial");check(calls[1].args.p_actor_id===actor&&calls[1].args.p_org===account&&calls[1].args.p_plan===channel&&calls[1].args.p_expected_start==="2026-12-23")
+ for(const bad of [{amount:1},{actor_id:route},{period_end:"2099-01-01"},{confirmed:false},{expected_start:"2026-02-31"}]){
+  check((await request(on,"subscription_issue_initial",{...base,...bad})).status===400)
+ }
+ check((await request(on,"subscription_issue_initial",base,"invalid")).status===401)
+ check(calls.length===2)
+ const dbOff=await (await request(create(true,false),"subscription_catalog",{organization_id:account})).json()
+ check(dbOff.catalog.invoice_enabled===false&&dbOff.catalog.can_issue_initial_invoice===false)
+});

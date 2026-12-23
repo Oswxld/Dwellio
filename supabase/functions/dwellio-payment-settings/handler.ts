@@ -10,6 +10,7 @@ type Dependencies={
  provider?:Pick<ChannelClient,"create"|"get">;
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
+ subscriptionInvoiceEnabled?:boolean;
  rentReversalsEnabled?:boolean;
  exceptionEnabled?:boolean;
  recovery?:{getTransaction:(id:string)=>Promise<StkTransaction>};
@@ -62,6 +63,20 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    if(b.action==="usage_preview"){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
+   }
+   if(b.action==="subscription_catalog"){
+    if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription catalogue request");
+    const catalog=object(await call("subscription_catalog",{p_org:requiredId(b.organization_id)}));
+    return reply(200,{catalog:{...catalog,invoice_enabled:deps.subscriptionInvoiceEnabled===true&&catalog.invoice_enabled===true,
+      can_issue_initial_invoice:deps.subscriptionInvoiceEnabled===true&&catalog.can_issue_initial_invoice===true}});
+   }
+   if(b.action==="subscription_issue_initial"){
+    if(!deps.subscriptionInvoiceEnabled)throw new HttpError(503,"Subscription invoicing is disabled");
+    if(Object.keys(b).some(k=>!["action","organization_id","plan_version_id","expected_start","confirmed"].includes(k))
+     ||b.confirmed!==true||typeof b.expected_start!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(b.expected_start)
+     ||!Number.isFinite(Date.parse(b.expected_start))||new Date(b.expected_start).toISOString().slice(0,10)!==b.expected_start)
+      throw new HttpError(400,"Confirm the selected subscription plan and billing dates");
+    return reply(200,{invoice:await call("subscription_issue_initial",{p_org:requiredId(b.organization_id),p_plan:requiredId(b.plan_version_id),p_expected_start:b.expected_start})});
    }
    if(b.action==="subscription_account"){
     if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription request");
