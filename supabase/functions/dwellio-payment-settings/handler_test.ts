@@ -131,3 +131,16 @@ Deno.test("landlord statement accepts only verified actor, scoped tenant, period
  check(calls[0].name==="landlord_tenant_statement"&&calls[0].args.p_actor_id===actor&&calls[0].args.p_tenant_id===route);
  check((await send({...valid,organization_id:channel})).status===403);
 });
+
+Deno.test("paged usage reporting uses verified actor, rejects spoofing and invalid offsets",async()=>{
+ const f=exceptionFixture({operator:false});
+ const r=await f.request("usage_account_page",{organization_id:account,statement_offset:20,receipt_offset:40});
+ check(r.status===200);check(f.calls.length===1);
+ check(f.calls[0].name==="usage_account_page");
+ check(f.calls[0].args.p_actor_id===actor&&f.calls[0].args.p_org===account);
+ check(f.calls[0].args.p_statement_offset===20&&f.calls[0].args.p_receipt_offset===40);
+ for(const invalid of [{actor_id:route},{receipt_offset:-1},{statement_offset:1.5},{receipt_offset:1000001},{statement_offset:"20"}]){
+  check((await f.request("usage_account_page",{organization_id:account,...invalid})).status===400)
+ }
+ check(f.calls.length===1);check(f.gets.length===0)
+});

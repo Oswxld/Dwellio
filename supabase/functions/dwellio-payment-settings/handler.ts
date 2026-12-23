@@ -63,6 +63,13 @@ export function createPaymentSettingsHandler(deps:Dependencies){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
    }
+   if(b.action==="usage_account_page"){
+    const statements=b.statement_offset??0,receipts=b.receipt_offset??0;
+    if(Object.keys(b).some(k=>!["action","organization_id","statement_offset","receipt_offset"].includes(k))
+     ||typeof statements!=="number"||!Number.isInteger(statements)||statements<0||statements>1000000
+     ||typeof receipts!=="number"||!Number.isInteger(receipts)||receipts<0||receipts>1000000)throw new HttpError(400,"Invalid usage page");
+    return reply(200,{account:await call("usage_account_page",{p_org:requiredId(b.organization_id),p_statement_offset:statements,p_receipt_offset:receipts})});
+   }
    if(b.action==="usage_account")return reply(200,{account:await call("usage_account",{p_org:requiredId(b.organization_id)})});
    if(b.action==="usage_statement_detail"){
     const offset=b.offset??0;

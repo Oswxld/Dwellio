@@ -10,6 +10,7 @@ const navItems = [
   { label: 'Properties', icon: '▦', href: '/properties' },
   { label: 'Tenants', icon: '♙', href: '/tenants' },
   { label: 'Billing', icon: '◈', href: '/billing' },
+  { label: 'Dwellio usage', icon: '↗', href: '/settings/usage' },
 ] as const
 
 export default function DwellioShell({user, organizationId}: Props) {
@@ -18,7 +19,8 @@ export default function DwellioShell({user, organizationId}: Props) {
   const [organizationName, setOrganizationName] = useState('Your organization')
   const [mobileOpen, setMobileOpen] = useState(false)
 
-  const activeNav = location.pathname.startsWith('/settings/payments')
+  const activeNav = location.pathname.startsWith('/settings/usage') ? 'Dwellio usage'
+    : location.pathname.startsWith('/settings/payments')
     ? 'Payment Settings'
     : location.pathname.startsWith('/billing') ? 'Billing'
     : location.pathname.startsWith('/properties') ? 'Properties'
@@ -117,3 +119,4 @@ export default function DwellioShell({user, organizationId}: Props) {
     </div>
   )
 }
+

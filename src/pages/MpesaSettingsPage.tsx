@@ -1,7 +1,6 @@
 import { useCallback,useEffect,useState,type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { destination,paymentSettings,type PropertyRoutes } from '../lib/paymentSettings'
-import UsageBillingPanel from './UsageBillingPanel'
 import RentReversalPanel from './RentReversalPanel'
 import ExceptionalRentPanel from './ExceptionalRentPanel'
 import './payment-settings.css'
@@ -58,7 +57,7 @@ export default function MpesaSettingsPage({organizationId}:{organizationId:strin
   <button className="payment-refresh" type="button" disabled={loading||busy} onClick={()=>void refresh().catch(e=>setError(e.message))}>Refresh status</button>
   <ExceptionalRentPanel key={'exceptions-'+organizationId} organizationId={organizationId} enabled={exceptionEnabled}/>
   <RentReversalPanel key={'reversals-'+organizationId} organizationId={organizationId} enabled={reversalsEnabled}/>
-  <UsageBillingPanel key={organizationId} organizationId={organizationId}/>
+  <Link className="payment-ops-link" to="/settings/usage">View Dwellio usage billing →</Link>
  </section>
 }
 
