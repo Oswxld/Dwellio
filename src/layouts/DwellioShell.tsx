@@ -1,4 +1,4 @@
-import { WorkspaceNotice } from '../lib/WorkspaceAccess'
+import { WorkspaceNotice, useWorkspaceAccess } from '../lib/WorkspaceAccess'
 import { Suspense, useEffect, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
@@ -11,11 +11,13 @@ const navItems = [
   { label: 'Properties', icon: '▦', href: '/properties' },
   { label: 'Tenants', icon: '♙', href: '/tenants' },
   { label: 'Billing', icon: '◈', href: '/billing' },
+  { label: 'Expenses', icon: '↘', href: '/expenses' },
   { label: 'Dwellio usage', icon: '↗', href: '/settings/usage' },
   { label: 'Subscription', icon: '◷', href: '/settings/subscription' },
 ] as const
 
 export default function DwellioShell({user, organizationId}: Props) {
+  const {decision} = useWorkspaceAccess()
   const navigate = useNavigate()
   const location = useLocation()
   const [organizationName, setOrganizationName] = useState('Your organization')
@@ -25,6 +27,7 @@ export default function DwellioShell({user, organizationId}: Props) {
     : location.pathname.startsWith('/settings/usage') ? 'Dwellio usage'
     : location.pathname.startsWith('/settings/payments')
     ? 'Payment Settings'
+    : location.pathname.startsWith('/expenses') ? 'Expenses'
     : location.pathname.startsWith('/billing') ? 'Billing'
     : location.pathname.startsWith('/properties') ? 'Properties'
     : location.pathname.startsWith('/tenants') ? 'Tenants'
@@ -75,7 +78,7 @@ export default function DwellioShell({user, organizationId}: Props) {
         </div>
 
         <nav className="main-nav" aria-label="Main navigation">
-          {navItems.map(item => (
+          {navItems.filter(item => item.href !== '/expenses' || decision?.can_manage).map(item => (
             <button type="button" key={item.label}
               className={`nav-item ${activeNav === item.label ? 'active' : ''}`}
               onClick={() => go(item.href)}>

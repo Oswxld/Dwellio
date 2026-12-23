@@ -71,7 +71,7 @@ const quickActions: QuickAction[] = [
 
 export default function DashboardPage({ user, organizationId }: Props) {
   const navigate = useNavigate()
-  const {canCreate} = useWorkspaceAccess()
+  const {canCreate,decision} = useWorkspaceAccess()
   const [month, setMonth] = useState(kenyaMonth)
   const [summary, setSummary] = useState<DashboardSummary | null>(null)
   const [properties, setProperties] = useState<DashboardProperty[]>([])
@@ -312,8 +312,9 @@ export default function DashboardPage({ user, organizationId }: Props) {
           <span>Deposit offsets <strong>{money(financials.deposits)}</strong></span>
         </div>}
         <div className="flex flex-wrap items-end justify-between gap-3 mt-5 mb-1">
-          <div><h2 className="text-lg font-bold text-[#10211c]">Cash flow · {labelMonth(month)}</h2>
-            <p className="mt-1 text-xs text-[#737875]">Receipts and deductions by transaction date, independent of the invoice billing month.</p></div>
+          <div><h2 className="text-lg font-bold text-[#10211c]">Rent cash flow · {labelMonth(month)}</h2>
+            <p className="mt-1 text-xs text-[#737875]">Receipts and deductions by transaction date, before property expenses.</p></div>
+          {decision?.can_manage&&<button type="button" className="ghost-button" onClick={()=>navigate('/expenses?month='+month)}>View income and expenses →</button>}
         </div>
         <div className="metric-grid finance-cash-grid">
           <MetricCard label="Gross receipts" value={loadingMoney||!financials?'—':money(financials.cash_received)}
