@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="280" viewBox="0 0 320 280" fill="none" aria-hidden="true">
+            <ellipse cx="164" cy="254" rx="124" ry="12" fill="#093B30" opacity="0.55"></ellipse>
+            <!-- Folder Back Tab -->
+            <path d="M36 58C36 49.1634 43.1634 42 52 42H128C136 42 142 46 148 54L154 62H268C276.837 62 284 69.1634 284 78V232C284 240.837 276.837 248 268 248H52C43.1634 248 36 240.837 36 232V58Z" fill="#D8E0D8"></path>
+            <!-- Folder Front Body -->
+            <rect x="36" y="70" width="248" height="178" rx="16" fill="#FCFDF9"></rect>
+            <path d="M36 86C36 77.1634 43.1634 70 52 70H268C276.837 70 284 77.1634 284 86V90H36V86Z" fill="#FFFFFF"></path>
+            <!-- Arched Doorway Pocket -->
+            <path d="M100 248V154C100 120.863 126.863 94 160 94C193.137 94 220 120.863 220 154V248H100Z" fill="#0B4337"></path>
+            <!-- Tiny Apartment Model Inside Folder -->
+            <rect x="122" y="148" width="76" height="100" rx="6" fill="#F5F6F1"></rect>
+            <rect x="184" y="148" width="14" height="100" rx="4" fill="#C8D3CC"></rect>
+            <!-- Rooftop Terracotta Tank -->
+            <rect x="136" y="136" width="18" height="12" rx="3" fill="#C86D51"></rect>
+            <!-- Warm Windows -->
+            <rect x="134" y="164" width="16" height="18" rx="3" fill="#F1B661"></rect>
+            <rect x="160" y="164" width="16" height="18" rx="3" fill="#105B4B" opacity="0.28"></rect>
+            <rect x="134" y="194" width="16" height="18" rx="3" fill="#105B4B" opacity="0.28"></rect>
+            <rect x="160" y="194" width="16" height="18" rx="3" fill="#F1B661"></rect>
+            <!-- Ground Entrance -->
+            <rect x="150" y="226" width="20" height="22" rx="3" fill="#105B4B"></rect>
+            <!-- Ochre Folder Seal -->
+            <circle cx="244" cy="108" r="10" fill="#F1B661"></circle>
+          </svg>

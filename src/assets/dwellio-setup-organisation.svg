@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="280" viewBox="0 0 320 280" fill="none" aria-hidden="true">
+            <ellipse cx="164" cy="254" rx="124" ry="12" fill="#093B30" opacity="0.55"></ellipse>
+            <!-- Folder Back Tab -->
+            <path d="M36 58C36 49.1634 43.1634 42 52 42H128C136 42 142 46 148 54L154 62H268C276.837 62 284 69.1634 284 78V232C284 240.837 276.837 248 268 248H52C43.1634 248 36 240.837 36 232V58Z" fill="#D8E0D8"></path>
+            <!-- Folder Front Body -->
+            <rect x="36" y="70" width="248" height="178" rx="16" fill="#FCFDF9"></rect>
+            <path d="M36 86C36 77.1634 43.1634 70 52 70H268C276.837 70 284 77.1634 284 86V90H36V86Z" fill="#FFFFFF"></path>
+            <!-- Arched Cutout Inside Folder -->
+            <path d="M100 248V154C100 120.863 126.863 94 160 94C193.137 94 220 120.863 220 154V248H100Z" fill="#EEF2EC"></path>
+            <path d="M108 248V156C108 127.281 131.281 104 160 104C188.719 104 212 127.281 212 156V248H108Z" fill="#E4EAE3" stroke="#C8D3CC" stroke-width="2" stroke-dasharray="6 6"></path>
+            <!-- Ochre Folder Seal -->
+            <circle cx="244" cy="108" r="10" fill="#F1B661"></circle>
+          </svg>
