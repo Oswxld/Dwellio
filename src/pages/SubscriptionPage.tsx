@@ -1,3 +1,4 @@
+import TenantSmsSettings from './TenantSmsSettings'
 import {useWorkspaceAccess} from '../lib/WorkspaceAccess'
 import {useEffect,useRef,useState} from 'react'
 import {Link} from 'react-router-dom'
@@ -118,6 +119,7 @@ export default function SubscriptionPage({organizationId}:{organizationId:string
     </>}
    </article>}
   </>}
+  {catalog&&<TenantSmsSettings key={organizationId} organizationId={organizationId}/>}
   <button className="payment-refresh" type="button" disabled={busy} onClick={()=>{setNotice('');setRevision(v=>v+1)}}>Refresh subscription</button>
  </section>
 }

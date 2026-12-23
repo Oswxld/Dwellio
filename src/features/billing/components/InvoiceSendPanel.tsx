@@ -270,7 +270,7 @@ export default function InvoiceSendPanel({
       </div>
 
       <div className="rounded-xl border border-[#a7d7c2] bg-[#e7f7ee] p-4 text-sm text-[#205747]">
-        Each invoice gets its own message containing its invoice number, total, and due date.
+        Each summary uses one included SMS. It shows the invoice total and the due date when available.
         SMS is submitted one invoice at a time behind the scenes. A provider acceptance is not
         proof of delivery. Sandbox acceptance only means a simulator test.
         {missingPhoneCount > 0 && (
@@ -382,7 +382,7 @@ export default function InvoiceSendPanel({
             </h3>
             <p className="mt-3 text-sm leading-6 text-[#424845]">
               Each tenant will receive their own invoice summary at the number stored on their invoice.
-              This action may incur SMS charges in production. Already accepted messages will not be resent.
+              SMS is included in your subscription. Tenants who have reached their monthly limit are skipped. Accepted messages will not be resent.
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" onClick={() => setConfirmIds([])}
@@ -398,3 +398,4 @@ export default function InvoiceSendPanel({
     </section>
   )
 }
+

@@ -1,3 +1,5 @@
+> **Dwellio V2** — Follow [Phase 14A](dwellio_v2/PHASE14A.md) for bundled invoice summaries, reminders and payment confirmations. The instructions below describe the legacy sender. Do not install legacy claim functions over Phase 14A.
+
 # Dwellio invoice SMS delivery (Step 6)
 
 > **Already using send-invoices?** Keep that exact Supabase Edge Function name.
@@ -80,3 +82,4 @@ The browser issue reported earlier (`FunctionsFetchError`) can still interfere w
 Dwellio: <property> invoice <invoice number>. Total KES <amount>.
 Due <date>. Contact management for payment details.
 ```
+

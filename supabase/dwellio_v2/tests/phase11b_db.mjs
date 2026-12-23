@@ -196,6 +196,10 @@ try{
      if(process.argv.includes('--revenue')){
       const {revenueCases}=await import('./phase13b_cases.mjs')
       await revenueCases({db,read,id,q,rpc,role,test,reject,snap,today})
+      if(process.argv.includes('--sms')){
+       const {smsCases}=await import('./phase14a_cases.mjs')
+       await smsCases({db,read,id,q,rpc,role,test,reject,snap,today})
+      }
      }
     }
    }

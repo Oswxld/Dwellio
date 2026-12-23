@@ -170,7 +170,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       const result = await sendMoveOutInvoiceSms(settlement.invoice_id)
       setSmsConfirmation(false)
       setNotice(result.status === 'accepted'
-        ? 'Full move-out statement accepted by SMS provider; handset delivery is not yet confirmed.'
+        ? 'Move-out summary accepted by the SMS provider. Handset delivery is unconfirmed.'
         : `SMS status: ${result.status}. ${result.reason ?? ''}`)
       refresh()
     } catch(e) {
@@ -440,30 +440,18 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       </div>}
 
       {step===6 && <Panel>
-        <Heading icon="sms" title="Final invoice via SMS" subtitle="Africa's Talking delivery will contain the full itemized statement with no link."/>
+        <Heading icon="sms" title="Final invoice via SMS" subtitle="One included SMS summarizes the amount owed and refundable deposit."/>
         <div className="grid sm:grid-cols-2 gap-4 mb-5">
           <div className="ts-detail"><div className="ts-detail-label">Recipient</div><div className="ts-detail-value">{profile.tenant.full_name}</div></div>
           <div className="ts-detail"><div className="ts-detail-label">Phone</div><div className="ts-detail-value">{profile.tenant.phone}</div></div>
         </div>
         <div className="rounded-xl bg-[#edf8f0] p-5 whitespace-pre-wrap font-mono text-[11px] leading-6 text-[#304c3e]">
-          {[
-            financialReady?'DWELLIO FINAL MOVE-OUT SETTLEMENT':'DWELLIO · MOVE-OUT SETTLEMENT DRAFT (NOT SENT)',
-            `Invoice: ${doc.invoiceNumber}`,
-            `Tenant: ${profile.tenant.full_name}`,
-            `Property: ${lease.propertyName}, Unit: ${lease.unitName}`,
-            ...charges.map(c=>`Charge: ${c.title} — ${money(c.amount)}${c.description?` (${c.description})`:''}`),
-            `Inspection total: ${money(subtotal)}`,
-            ...arrearSources.map(src=>`Unpaid invoice ${src.invoiceNumber}: ${money(src.amount)}`),
-            `Historical arrears: ${money(doc.previousArrears)}`,
-            `Deposit held: ${money(doc.deposit)}`,
-            `Deposit applied: ${money(doc.applied)}`,
-            `Amount owed: ${money(doc.payable)}`,
-            `Deposit refundable: ${money(doc.refundable)}`,
-            'Refunds handled manually. No tenant portal link.',
-          ].join('\n')}
+          {financialReady
+            ? 'Dwellio move-out: Amount owed KSh '+Number(doc.payable).toFixed(2)+'. Refundable deposit KSh '+Number(doc.refundable).toFixed(2)+'. Contact management for the full statement.'
+            : 'Finalize the settlement to preview the SMS.'}
         </div>
         <div className="ts-soft-notice"><Icon name="info"/>
-          The actual message is generated server-side from the finalized settlement snapshot, with itemized inspection charges and original invoice references. There is no portal link. SMS provider acceptance does not guarantee handset delivery.
+          The full statement remains available in the previous step. The SMS uses the finalized settlement and counts towards the monthly allowance. Provider acceptance does not guarantee handset delivery.
         </div>
         <div className="flex justify-end gap-3 mt-4">
           <button className="ts-button ts-button--primary"
@@ -508,14 +496,14 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       </Panel>}
 
       {smsConfirmation && <div className="ts-modal-shade">
-        <div className="ts-modal" role="dialog" aria-modal="true" aria-label="Confirm full statement SMS">
+        <div className="ts-modal" role="dialog" aria-modal="true" aria-label="Confirm move-out SMS">
           <div className="ts-modal-heading"><span className="ts-card-icon"><Icon name="sms"/></span>
-            <div><p className="ts-eyebrow">Full statement SMS</p><h2>Send final move-out statement?</h2></div>
+            <div><p className="ts-eyebrow">Move-out SMS</p><h2>Send move-out summary?</h2></div>
             <button type="button" className="ts-icon-button" disabled={busy}
               onClick={()=>setSmsConfirmation(false)} aria-label="Close"><Icon name="close"/></button>
           </div>
           <p className="ts-muted-note">
-            Send the entire itemized settlement to {profile.tenant.full_name} at {profile.tenant.phone}.
+            Send the final balance and refundable deposit to {profile.tenant.full_name} at {profile.tenant.phone}.
             No invoice portal link is included. All amounts come from the finalized backend snapshot.
           </p>
           <div className="ts-modal-actions">
@@ -573,3 +561,4 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     </div>
   )
 }
+
