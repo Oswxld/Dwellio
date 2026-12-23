@@ -1,2 +1,9 @@
 .subscription-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}.subscription-status{color:#785316;background:#fff6df;padding:6px 10px;border-radius:7px;font-size:12px}.subscription-status.paid{color:#166144;background:#e4f6ea}
 .subscription-plans{display:grid;gap:10px;border:0;padding:0;min-width:0}.subscription-plans legend{font-size:13px;font-weight:700;margin:0 0 9px;padding:0}.subscription-plan{display:flex!important;align-items:center;gap:12px!important;border:1px solid #d4e7db;border-radius:12px;padding:14px;cursor:pointer}.subscription-plan.selected{border-color:#1d6958;background:#eef8f1}.subscription-plan>input{width:18px;height:18px;accent-color:#1d6958;flex:none}.subscription-plan>span{display:grid;gap:4px}.subscription-plan>span>span{color:#61766a;font-weight:500}
+.subscription-checkout{display:grid;gap:14px;border-top:1px solid #e0ebe3;padding-top:16px}
+.subscription-page .payment-destination-status,.subscription-page .payment-setting-card{min-width:0;overflow-wrap:anywhere}
+.subscription-page .payment-setting-card dl{grid-template-columns:minmax(108px,1fr) minmax(0,1.5fr)}
+.subscription-checkout .primary{background:#14604c;color:white;padding:12px 18px;min-height:44px;border:0;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer}
+.subscription-checkout button:disabled{opacity:.6;cursor:wait}
+.subscription-checkout input:focus-visible,.subscription-checkout button:focus-visible{outline:3px solid #6ebfa8;outline-offset:3px}
+@media(max-width:480px){.subscription-page .payment-setting-card{padding:16px}.subscription-checkout .usage-actions button{width:100%}}

@@ -182,3 +182,58 @@ Deno.test("subscription catalogue and initial invoice enforce both gates, verifi
  const dbOff=await (await request(create(true,false),"subscription_catalog",{organization_id:account})).json()
  check(dbOff.catalog.invoice_enabled===false&&dbOff.catalog.can_issue_initial_invoice===false)
 });
+
+function subscriptionCheckoutFixture(options:{disabled?:boolean;timeout?:boolean;saveFails?:boolean}={}){
+ const seen:string[]=[];let sent=0,claimed=false,state="ready";
+ const handler=createPaymentSettingsHandler({
+  origins:new Set(),authenticate:async jwt=>{if(jwt!=="valid")throw new HttpError(401,"Unauthorized");return actor},
+  subscriptionInvoiceEnabled:true,
+  subscriptionTransport:options.disabled?undefined:{mode:"live",initiateSubscription:async intent=>{
+   sent++;check(intent.phone==="254712345678"&&intent.route.channelId===channel&&intent.amount===500)
+   if(options.timeout)throw Error("Provider outcome unknown");
+   return {id:route,providerAccountId:account,channelId:channel,status:"PENDING",amount:500,currency:"KES",phone:intent.phone,reference:intent.reference,type:"STK",receipt:null,resultCode:null,providerRequestId:null,providerCheckoutId:null,mode:"live"}
+  }},
+  rpc:async(name,args)=>{
+   seen.push(name);
+   if(name==="subscription_finish_payment"){
+    check(args.p_attempt_id===route&&!args.p_definite_rejection);
+    if(options.saveFails)throw Error("Write failed")
+    state=args.p_transaction?"pending":"review";return {status:state}
+   }
+   check(args.p_actor_id===actor&&args.p_org===account);
+   if(name==="subscription_checkout_view")return {organization_id:account,checkout:{invoice_id:channel,state,outstanding:500}};
+   check(name==="subscription_start_checkout"&&args.p_invoice===channel&&args.p_phone==="254712345678"&&args.p_expected_due===500);
+   const attempt={attempt_id:route,invoice_id:channel,amount:500};
+   if(claimed)return {attempt,claim:null};
+   claimed=true;state="pending";
+   return {attempt,claim:{id:route,organization_id:account,invoice_id:channel,requested_by:actor,status:"submitting",mode:"live",currency:"KES",amount:500,phone_number:args.p_phone,account_reference:"MS123456789A",destination_type:"PAYBILL",shortcode:"123456",destination_account_number:"PRIVATE",provider_channel_id:channel,provider_account_id:account}}
+  }
+ });
+ const request=(action:string,args:Record<string,unknown>,jwt="valid")=>handler(new Request("https://fixture.example/api",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+jwt},body:JSON.stringify({action,organization_id:account,...args})}));
+ const pay=(extra:Record<string,unknown>={},jwt="valid")=>request("subscription_pay",{invoice_id:channel,request_key:route,phone:"0712345678",expected_due:500,confirmed:true,...extra},jwt);
+ return {pay,view:()=>request("subscription_checkout_view",{}),seen,sent:()=>sent}
+}
+Deno.test("checkout requires explicit confirmation and authenticated identity, rejects private fields and invalid phones",async()=>{
+ const f=subscriptionCheckoutFixture()
+ for(const extra of [{confirmed:false},{actor_id:route},{provider_channel_id:route},{amount:1},{expected_due:1.5},{phone:"abc"},{request_key:"invalid"}]){
+  check((await f.pay(extra)).status===400)
+ }
+ check((await f.pay({},"invalid")).status===401&&f.seen.length===0&&f.sent()===0)
+ const off=subscriptionCheckoutFixture({disabled:true})
+ check((await off.pay()).status===503&&off.seen.length===0)
+ check((await (await off.view()).json()).catalog.checkout.state==="disabled")
+});
+Deno.test("checkout retry and status refresh never send a duplicate, private dispatch data stays on server",async()=>{
+ const f=subscriptionCheckoutFixture()
+ const res=await f.pay(),text=await res.text()
+ check(res.status===200&&JSON.parse(text).catalog.checkout.state==="pending")
+ check(!text.includes("PRIVATE")&&!text.includes("254712345678")&&!text.includes("provider_channel"))
+ await f.pay();await f.view();check(f.sent()===1&&f.seen.filter(x=>x==="subscription_finish_payment").length===1)
+});
+Deno.test("uncertain transport and lost outcome write retain blocking payment status",async()=>{
+ const f=subscriptionCheckoutFixture({timeout:true})
+ check((await (await f.pay()).json()).catalog.checkout.state==="review")
+ const g=subscriptionCheckoutFixture({saveFails:true})
+ check((await g.pay()).status===503);check((await (await g.view()).json()).catalog.checkout.state==="pending")
+ await g.pay();check(g.sent()===1)
+});

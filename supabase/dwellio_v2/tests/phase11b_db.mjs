@@ -27,7 +27,7 @@ try{
  }
  await db.exec(read('./phase04_fixture.sql'));await db.exec(read('./phase05_fixture.sql'))
  for(const p of ['02','03','04','05','06a','06b1','06b2','06c','07a','07b','08a','08b','08c','08d','09a','09b','09c','10','11a'])await db.exec(read('../phase'+p+'.sql'))
- for(const [owner,org] of [[1,10],[2,11],[4,12],[5,13]]){
+ for(const [owner,org] of [[1,10],[2,11],[4,12],[5,13],[1,14]]){
   await q('insert into public.organizations(id,name,slug,created_by) values($1,$2,$3,$4)',[id(org),'Fixture '+org,'fixture-'+org,id(owner)])
   await q("insert into public.organization_members(organization_id,user_id,role,status) values($1,$2,'owner','active')",[id(org),id(owner)])
  }
@@ -149,6 +149,40 @@ try{
    const after=await snap()
    // Only the new subscription ledger receives a payment.
    assert.deepEqual(after.slice(0,8),before.slice(0,8))
+  })
+ }
+ if(process.argv.includes('--checkout')){
+  if(!process.argv.includes('--settlement'))throw Error('Run with --settlement --checkout')
+  await db.exec(read('../phase11d.sql'))
+  const invoice=await issue(1,14,plan)
+  const view=(actor=1,org=14)=>rpc('subscription_checkout_view',id(actor),id(org))
+  const start=(key,due=500,actor=1,org=14,phone='254712345678')=>rpc('subscription_start_checkout',id(actor),id(org),invoice,phone,id(key),due)
+  await test('checkout scope, readiness and stale balance checks',async()=>{
+   for(const r of ['anon','authenticated']){
+    await role(r);await reject(()=>view(),'42501');await reject(()=>start(800),'42501')
+   }
+   await role('service_role')
+   await reject(()=>view(2,14),'PT403');await reject(()=>start(800,500,2,11),'PT404')
+   assert.equal((await view()).checkout.state,'ready')
+   assert.equal((await view(2,11)).checkout.state,'review')
+   assert.equal((await view(5,13)).checkout.state,'amount_review')
+   await reject(()=>start(800,499),'PT409')
+   await role('postgres');await q('update dwellio_private.subscription_checkout_settings set settlement_actor_id=null')
+   await role('service_role');assert.equal((await view()).checkout.state,'disabled');await reject(()=>start(800),'PT503')
+   await role('postgres');await q('update dwellio_private.subscription_checkout_settings set settlement_actor_id=$1',[id(3)])
+  })
+  await test('reserve and single claim are atomic, readback is safe across reloads and replays',async()=>{
+   await role('service_role')
+   const x=await start(801);assert.equal(x.claim.status,'submitting');assert.equal(x.claim.amount,500)
+   const v=await view();assert.equal(v.checkout.state,'pending');assert.equal(v.checkout.attempt.attempt_id,x.claim.id)
+   for(const secret of ['phone_number','provider_channel_id','destination_account_number','provider_account_id','request_key'])assert.ok(!JSON.stringify(v).includes(secret))
+   assert.equal((await start(801)).claim,null)
+   await reject(()=>start(801,500,1,14,'254700000000'),'PT409');await reject(()=>start(802),'PT409')
+   await finish(x.claim.id,null,'REJECTED',true)
+   assert.equal((await view()).checkout.state,'retry')
+   const y=await start(803);await finish(y.claim.id,null,'NETWORK_UNKNOWN',false)
+   assert.equal((await view()).checkout.state,'review')
+   await reject(()=>start(804),'PT409')
   })
  }
  console.log('TOTAL',passed,'PASSED')

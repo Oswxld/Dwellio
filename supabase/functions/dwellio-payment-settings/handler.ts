@@ -1,6 +1,7 @@
 import { ChannelClient, identifier, object, type Target, type Channel } from "../_shared/palpluss_channels.ts";
 import { UsageHistoryClient,walletCursor } from "../_shared/palpluss_usage.ts";
-import type { StkTransaction } from "../_shared/palpluss.ts";
+import {dispatchClaimedSubscription} from "../_shared/palpluss_subscription_dispatch.ts";
+import {normalizeKenyanPhone, type PalPlussClient, type StkTransaction } from "../_shared/palpluss.ts";
 type Json=Record<string,unknown>;
 export class HttpError extends Error {constructor(public status:number,message:string){super(message)}}
 type Dependencies={
@@ -11,6 +12,7 @@ type Dependencies={
  usage?:Pick<UsageHistoryClient,"page">;
  billingEnabled?:boolean;
  subscriptionInvoiceEnabled?:boolean;
+ subscriptionTransport?:Pick<PalPlussClient,"mode"|"initiateSubscription">;
  rentReversalsEnabled?:boolean;
  exceptionEnabled?:boolean;
  recovery?:{getTransaction:(id:string)=>Promise<StkTransaction>};
@@ -63,6 +65,37 @@ export function createPaymentSettingsHandler(deps:Dependencies){
    if(b.action==="usage_preview"){
     if(typeof b.month!=="string"||!/^\d{4}-(0[1-9]|1[0-2])-01$/.test(b.month))throw new HttpError(400,"Select a billing month");
     return reply(200,{preview:await call("usage_preview",{p_org:requiredId(b.organization_id),p_month:b.month})});
+   }
+   if(b.action==="subscription_checkout_view"||b.action==="subscription_pay"){
+    const enabled=deps.subscriptionInvoiceEnabled===true&&deps.subscriptionTransport?.mode==="live";
+    const org=requiredId(b.organization_id);
+    if(b.action==="subscription_pay"){
+     if(!enabled||!deps.subscriptionTransport)throw new HttpError(503,"M-Pesa checkout is unavailable.");
+     if(Object.keys(b).some(k=>!["action","organization_id","invoice_id","phone","request_key","expected_due","confirmed"].includes(k))
+      ||b.confirmed!==true||typeof b.phone!=="string"||typeof b.expected_due!=="number"
+      ||!Number.isInteger(b.expected_due)||b.expected_due<1||b.expected_due>150000)
+      throw new HttpError(400,"Confirm the invoice balance and M-Pesa number.");
+     let phone:string;
+     try{phone=normalizeKenyanPhone(b.phone)}catch{throw new HttpError(400,"Enter a valid Kenyan M-Pesa number.")}
+     const invoice=requiredId(b.invoice_id);
+     const reserved=object(await call("subscription_start_checkout",{p_org:org,p_invoice:invoice,p_phone:phone,
+      p_request_key:requiredId(b.request_key),p_expected_due:b.expected_due}));
+     const attempt=object(reserved.attempt);
+     if(attempt.invoice_id!==invoice||attempt.amount!==b.expected_due)throw Error("Invalid checkout reservation");
+     if(reserved.claim!==null){
+      const claim=object(reserved.claim);
+      if(claim.organization_id!==org||claim.invoice_id!==invoice||claim.requested_by!==actor||claim.phone_number!==phone
+       ||claim.amount!==b.expected_due||claim.currency!=="KES")throw Error("Checkout claim mismatch");
+      try{await dispatchClaimedSubscription(deps.rpc,deps.subscriptionTransport,requiredId(attempt.attempt_id),claim)}
+      catch{throw new HttpError(503,"Payment status is uncertain. Refresh before trying again.")}
+     }
+    }else if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription request");
+    const catalog=object(await call("subscription_checkout_view",{p_org:org}));
+    if(catalog.organization_id!==org)throw Error("Subscription account mismatch");
+    const checkout=catalog.checkout==null?null:object(catalog.checkout);
+    return reply(200,{catalog:{...catalog,invoice_enabled:deps.subscriptionInvoiceEnabled===true&&catalog.invoice_enabled===true,
+     can_issue_initial_invoice:deps.subscriptionInvoiceEnabled===true&&catalog.can_issue_initial_invoice===true,
+     checkout:checkout&&!enabled&&(checkout.state==="ready"||checkout.state==="retry")?{...checkout,state:"disabled"}:checkout}});
    }
    if(b.action==="subscription_catalog"){
     if(Object.keys(b).some(k=>!["action","organization_id"].includes(k)))throw new HttpError(400,"Invalid subscription catalogue request");

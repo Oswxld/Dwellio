@@ -1,5 +1,4 @@
-// Internal dispatch primitive only. Do not connect to a live HTTP checkout
-// before the dedicated signed callback and settlement handler are available.
+// Server-only STK transport. The checkout endpoint combines reserve and claim in one RPC.
 import {ProviderError,type StkIntent,type StkTransaction} from "./palpluss.ts";
 import {object,identifier} from "./palpluss_channels.ts";
 type Rpc=(name:string,args:Record<string,unknown>)=>Promise<unknown>;
@@ -10,6 +9,11 @@ export async function dispatchSubscriptionAttempt(rpc:Rpc,transport:Transport,ac
  const actor=identifier(actorId),attempt=identifier(attemptId);
  const claim=await rpc("subscription_claim_payment",{p_actor_id:actor,p_attempt_id:attempt});
  if(claim===null)return {outcome:"not_claimed"};
+ return dispatchClaimedSubscription(rpc,transport,attempt,claim);
+}
+export async function dispatchClaimedSubscription(rpc:Rpc,transport:Transport,attemptId:string,claim:unknown){
+ if(transport.mode!=="live")throw Error("Live subscription transport required");
+ const attempt=identifier(attemptId);
  const a=object(claim);
  if(a.id!==attempt||a.mode!=="live"||a.status!=="submitting"||!Number.isInteger(a.amount)||Number(a.amount)<1||Number(a.amount)>150000
   ||typeof a.phone_number!=="string"||!/^254[17][0-9]{8}$/.test(a.phone_number)

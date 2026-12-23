@@ -3,35 +3,74 @@ import {Link} from 'react-router-dom'
 import {paymentSettings} from '../lib/paymentSettings'
 import './payment-settings.css'
 import './subscription.css'
+import SubscriptionCheckout,{type Checkout} from './SubscriptionCheckout'
 
 type Plan={id:string;plan_code:string;name:string;version:number;monthly_amount:number;currency:'KES'}
 type Invoice={id:string;plan_name:string;plan_code:string;plan_version:number;plan_version_id:string;period_start:string;period_end:string;amount:number;paid:number}
 type Account={status:string;has_paid_current_period:boolean;current_period:Invoice|null;latest_invoice:Invoice|null}
-type Catalog={organization_id:string;account:Account;plans:Plan[];invoice_enabled:boolean;can_issue_initial_invoice:boolean;proposed_start:string;proposed_end:string}
+type Catalog={checkout:Checkout|null;organization_id:string;account:Account;plans:Plan[];invoice_enabled:boolean;can_issue_initial_invoice:boolean;proposed_start:string;proposed_end:string}
 const money=(n:number)=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(n)
 const date=(s:string)=>new Intl.DateTimeFormat('en-KE',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(s+'T00:00:00Z'))
 const statuses:Record<string,string>={paid:'Current period paid',payment_required:'Payment required',scheduled:'Scheduled',expired:'Expired',not_started:'Not started'}
 const message=(e:unknown)=>e instanceof Error?e.message:'Subscription details unavailable.'
+function checkedCatalog(catalog:Catalog,org:string){
+ const invoice=catalog.account.current_period??catalog.account.latest_invoice
+ if(catalog.organization_id!==org||(invoice&&(!catalog.checkout||catalog.checkout.invoice_id!==invoice.id||
+  Math.round(catalog.checkout.outstanding*100)!==Math.round(invoice.amount*100)-Math.round(invoice.paid*100))))throw new Error('Subscription details changed. Refresh to check the balance.')
+ return catalog
+}
 export default function SubscriptionPage({organizationId}:{organizationId:string}){
  const [data,setData]=useState<Catalog|null>(null),[revision,setRevision]=useState(0)
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [selected,setSelected]=useState(''),[confirmed,setConfirmed]=useState(false)
  const inFlight=useRef(false)
  useEffect(()=>{let current=true;setData(null);setError('');setConfirmed(false)
-  paymentSettings<{catalog:Catalog}>('subscription_catalog',{organization_id:organizationId})
-   .then(r=>{if(current){if(r.catalog.organization_id!==organizationId)throw new Error('Subscription account mismatch');setData(r.catalog);setSelected('')}})
+  paymentSettings<{catalog:Catalog}>('subscription_checkout_view',{organization_id:organizationId})
+   .then(r=>{if(current){setData(checkedCatalog(r.catalog,organizationId));setSelected('')}})
    .catch(e=>{if(current)setError(message(e))})
   return()=>{current=false}
  },[organizationId,revision])
  const catalog=data?.organization_id===organizationId?data:null
  const account=catalog?.account,invoice=account?.current_period??account?.latest_invoice
  const plan=catalog?.plans.find(p=>p.id===selected)
+ // Poll the database only. Never initiate a prompt from an effect or a refresh.
+ useEffect(()=>{
+  if(catalog?.checkout?.state!=='pending')return
+  let live=true,remaining=12
+  let timer:number
+  async function poll(){
+   try{
+    const r=await paymentSettings<{catalog:Catalog}>('subscription_checkout_view',{organization_id:organizationId})
+    if(!live)return
+    setData(checkedCatalog(r.catalog,organizationId))
+    if(r.catalog.checkout?.state!=='pending'){setNotice('');return}
+   }catch{if(!live)return}
+   if(--remaining>0)timer=window.setTimeout(poll,5000)
+   else setNotice('Automatic checks have paused. Refresh to check your payment status.')
+  }
+  timer=window.setTimeout(poll,5000)
+  return()=>{live=false;window.clearTimeout(timer)}
+ },[catalog?.checkout?.state,catalog?.checkout?.attempt?.attempt_id,organizationId,revision])
+ async function pay(phone:string){
+  const checkout=catalog?.checkout
+  if(!checkout||!invoice||!['ready','retry'].includes(checkout.state)||inFlight.current)return
+  inFlight.current=true;setBusy(true);setError('');setNotice('')
+  try{
+   const r=await paymentSettings<{catalog:Catalog}>('subscription_pay',{organization_id:organizationId,
+    invoice_id:invoice.id,phone,request_key:crypto.randomUUID(),expected_due:checkout.outstanding,confirmed:true})
+   setData(checkedCatalog(r.catalog,organizationId))
+  }catch(e){
+   // A network timeout can follow a successful POST. Require a fresh read
+   // before presenting the form again, even if the previous page was ready.
+   setData(null);setError(message(e)+' Refresh to check the latest payment status.')
+  }finally{inFlight.current=false;setBusy(false)}
+ }
  async function issue(){
   if(!catalog?.can_issue_initial_invoice||!plan||!confirmed||inFlight.current)return
   inFlight.current=true;setBusy(true);setError('');setNotice('')
   try{
    await paymentSettings<{invoice:{invoice_id:string;already_issued:boolean}}>('subscription_issue_initial',{organization_id:organizationId,plan_version_id:plan.id,expected_start:catalog.proposed_start,confirmed:true})
-   setNotice('Subscription invoice prepared. No payment was collected.');setRevision(n=>n+1)
+   setNotice('');setRevision(n=>n+1)
   }catch(e){setError(message(e));setConfirmed(false)}
   finally{inFlight.current=false;setBusy(false)}
  }
@@ -41,9 +80,9 @@ export default function SubscriptionPage({organizationId}:{organizationId:string
   {notice&&<p role="status" className="alert success">{notice}</p>}
   {!catalog?<article className="payment-setting-card"><p role="status">{error?'Subscription details unavailable.':'Loading your subscription…'}</p></article>:<>
    <article className="payment-setting-card">
-    <div className="subscription-heading"><h2>Subscription account</h2><strong className={'subscription-status'+(account?.has_paid_current_period?' paid':'')}>{statuses[account?.status??'']??'Status unavailable'}</strong></div>
+    <div className="subscription-heading"><h2>Subscription account</h2><strong className={'subscription-status'+(account?.has_paid_current_period&&catalog.checkout?.state!=='review'?' paid':'')}>{catalog.checkout?.state==='review'?'Payment under review':statuses[account?.status??'']??'Status unavailable'}</strong></div>
     {invoice?<><dl><dt>Plan</dt><dd>{invoice.plan_name}</dd><dt>Period starts</dt><dd>{date(invoice.period_start)}</dd><dt>Expires (exclusive)</dt><dd>{date(invoice.period_end)}</dd><dt>Invoice amount</dt><dd>{money(invoice.amount)}</dd><dt>Net verified payments</dt><dd>{money(invoice.paid)}</dd><dt>Outstanding</dt><dd>{money(Math.max(0,invoice.amount-invoice.paid))}</dd><dt>Invoice reference</dt><dd>{invoice.id}</dd></dl>
-     {invoice.amount>invoice.paid&&<p className="payment-destination-status pending">M-Pesa subscription collection is not available yet. No payment has been initiated.</p>}
+     {catalog.checkout&&<SubscriptionCheckout key={invoice.id+':'+(catalog.checkout.attempt?.attempt_id??'new')} checkout={catalog.checkout} busy={busy} onSubmit={pay}/>}
     </>:<p>No subscription invoice has been issued.</p>}
    </article>
    {!account?.latest_invoice&&<article className="payment-setting-card">
@@ -59,6 +98,6 @@ export default function SubscriptionPage({organizationId}:{organizationId:string
     </>}
    </article>}
   </>}
-  <button className="payment-refresh" type="button" disabled={busy} onClick={()=>setRevision(v=>v+1)}>Refresh subscription</button>
+  <button className="payment-refresh" type="button" disabled={busy} onClick={()=>{setNotice('');setRevision(v=>v+1)}}>Refresh subscription</button>
  </section>
 }
