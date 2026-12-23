@@ -190,6 +190,10 @@ try{
    if(process.argv.includes('--access')){
     const {accessCases}=await import('./phase12b_cases.mjs')
     await accessCases({db,read,id,q,invoke,core,rpc,role,test,reject,today,plan,snap})
+    if(process.argv.includes('--admin')){
+     const {adminCases}=await import('./phase13a_cases.mjs')
+     await adminCases({db,read,id,q,rpc,role,test,reject,snap})
+    }
    }
   }
  }

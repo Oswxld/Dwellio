@@ -1,0 +1,46 @@
+.ma-root{min-height:100vh;background:#f3f6f3;color:#19312a;font:15px/1.5 'DM Sans',sans-serif}
+.ma-root main{max-width:1180px;margin:auto;padding:clamp(16px,4vw,48px);display:grid;gap:22px;grid-template-columns:minmax(0,1fr)}
+.ma-root :is(header,nav,footer,.ma-links,.ma-tools,.ma-plan){display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ma-root header{justify-content:space-between;gap:16px}
+.ma-root .ma-header{background:#123c33;color:white;border-radius:18px;padding:clamp(20px,4vw,40px)}
+.ma-root h1,.ma-root h2{font-family:Manrope,sans-serif;font-weight:800;letter-spacing:-.035em;line-height:1.18}
+.ma-root h1{font-size:clamp(26px,4vw,38px)}
+.ma-root h2{font-size:23px}
+.ma-root small{display:block;color:#526960;font-size:13px;overflow-wrap:anywhere}
+.ma-root .ma-header small{color:#acf1d3;font-size:12px;text-transform:uppercase;letter-spacing:.12em;margin-bottom:10px}
+.ma-root button,.ma-root a{border-radius:9px;border:1px solid #d6e1db;background:white;color:#1b5748;padding:10px 15px;font-size:14px;font-weight:700;min-height:42px}
+.ma-root button:disabled{opacity:.5;cursor:default}
+.ma-root button:hover:enabled,.ma-root a:hover{border-color:#289374;background:#e3f5ed;color:#113d32}
+.ma-root :is(.ma-primary,nav [aria-pressed=true]){background:#17614e;border-color:#17614e;color:white}
+.ma-root .ma-links :is(button,a){color:white;background:#ffffff0e;border-color:#ffffff45}
+.ma-root :is(input,select){border:1px solid #bdcec5;padding:10px 12px;border-radius:9px;background:white;color:#142a23;min-width:0;max-width:100%}
+.ma-root .ma-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.ma-root .ma-totals button{text-align:left;padding:18px;border-radius:14px;color:#51665e}
+.ma-root .ma-totals button[aria-pressed=true]{border-color:#238061;background:#e6f6ed}
+.ma-root .ma-totals strong{display:block;font-size:30px;color:#152e26}
+.ma-root .ma-card{background:white;border:1px solid #dce6df;box-shadow:0 8px 26px #18483308;border-radius:16px;padding:clamp(16px,3vw,28px);display:grid;grid-template-columns:minmax(0,1fr);gap:16px;overflow-wrap:anywhere}
+.ma-root .ma-tools input{flex:1 1 240px}
+.ma-root article{border-top:1px solid #e3eae6;padding-top:16px}
+.ma-root .ma-account{display:grid;grid-template-columns:1.3fr 1fr 1fr auto;align-items:center;gap:16px}
+.ma-root .ma-badge{display:inline-block;text-transform:capitalize;font-weight:700;font-size:13px;padding:4px 10px;border-radius:20px;background:#edf0ef;margin-bottom:5px}
+.ma-root .paid,.ma-root .ma-notice{color:#14533e;background:#e4f7ed}
+.ma-root :is(.unpaid,.expired,details){color:#804509;background:#fff4db}
+.ma-root .ma-error{background:#ffede9;color:#88281a}
+.ma-root :is(details,.ma-notice,.ma-error){border-radius:10px;padding:12px 16px}
+.ma-root details{margin-top:12px;font-size:14px}
+.ma-root summary{cursor:pointer;font-weight:700}
+.ma-root footer span,.ma-root .ma-plan div:first-child{margin-right:auto}
+.ma-root .ma-plan div{min-width:0}
+.ma-root .ma-editor{max-width:650px;margin:auto}
+.ma-root .ma-editor :is(fieldset,label){display:grid;gap:8px;min-width:0}
+.ma-root .ma-editor fieldset{gap:16px}
+.ma-root .ma-editor label{font-size:14px;font-weight:600}
+.ma-root .ma-editor .ma-check{display:flex;align-items:center;gap:10px}
+.ma-root .ma-check input{width:18px;height:18px;accent-color:#17614e}
+@media(max-width:720px){
+ .ma-root .ma-account,.ma-root .ma-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .ma-root .ma-totals button{padding:12px;font-size:13px}
+ .ma-root .ma-tools select,.ma-root .ma-plan div{flex:1 1 55%}
+ .ma-root button,.ma-root a{padding:9px 11px;font-size:13px}
+ .ma-root footer span{width:100%}
+}

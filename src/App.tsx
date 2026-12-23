@@ -1,5 +1,6 @@
 import {
   lazy,
+  Suspense,
   useEffect,
   useRef,
   useState,
@@ -30,6 +31,8 @@ import PaymentOperationsPage from './pages/PaymentOperationsPage'
 import OnboardingPage from './pages/OnboardingPage'
 import TenantOnboardingPage
   from './pages/TenantOnboardingPage'
+
+const MeridianAdminPage = lazy(() => import('./pages/MeridianAdminPage'))
 
 const DashboardPage = lazy(
   () => import('./pages/DashboardPage'),
@@ -192,6 +195,11 @@ function LandlordApp() {
 
   // Operator access is independently checked by the server; no landlord
   // organisation membership is required for Meridian payment operations.
+  if (window.location.pathname === '/ops/meridian') return (
+    <Suspense fallback={<div className="center-screen">Opening Meridian…</div>}>
+      <MeridianAdminPage key={user.id}/>
+    </Suspense>
+  )
   if (window.location.pathname === '/ops/payment-destinations') return <PaymentOperationsPage />
 
   if (
