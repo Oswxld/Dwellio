@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import TenantContactSheet from './TenantContactSheet'
 import MoveOutSuite from './MoveOutSuite'
 import { residentTenancies } from '../data/tenantProfilePresentation'
-import { ResidentHeader, ResidentOverview, ResidentLeaseDetails, ResidentHistory, NoCurrentTenancy, residentTabs, type ResidentTab as Tab } from './ResidentProfileSections'
+import { ResidentHeader, ResidentOverview, ResidentLeaseDetails, ResidentHistory, residentTabs, type ResidentTab as Tab } from './ResidentProfileSections'
 import AccountStatementPanel from '../../finance/AccountStatementPanel'
 import type {AccountStatement} from '../../finance/statementRepository'
 import {InvoiceHistory} from './ResidentInvoiceHistory'
@@ -122,7 +122,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
       )}
 
       {tab === 'moveout' && (inspectionLease ? <MoveOutSuite key={inspectionLease.id} organizationId={organizationId} profile={profile} lease={inspectionLease} onRefresh={onRefresh}/> :
-        <NoCurrentTenancy profile={profile} onHistory={()=>setTab('history')}/>)}
+        <section className="mo-card mo-empty"><span className="mo-empty-icon"><Icon name="person_off"/></span><h2>Inspection setup cannot start</h2><p>There is no active or eligible tenancy linked to this handover request. Inspections require a tenancy record so charges and settlement stay tied to the correct resident and unit.</p><p>Choose a resident with an active tenancy or assign an eligible unit first.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to="/properties">View properties</Link></div></section>)}
 
       {tab === 'history' && <ResidentHistory profile={profile}/>}
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { TenantLease, TenantProfile } from '../data/tenantManagementRepository'
 import {
   addMoveOutCharge, beginMoveOutInspection, editMoveOutCharge,
@@ -8,19 +8,12 @@ import {
   type MoveOutCharge, type MoveOutWorkspace,
 } from '../data/moveOutRepository'
 import { Icon, dateLabel, initials, money, kenyaDate, Status } from './tenantUi'
+import ResidentSheet from './ResidentSheet'
+import { ChargeLedger, InspectionProgress, parseRepairAmount } from './MoveOutInspectionViews'
 import { downloadMoveOutDraftPdf, printMoveOutDraft } from './moveOutDocuments'
 
 type Props = { organizationId: string; profile: TenantProfile; lease: TenantLease; onRefresh: () => void }
 type Step = 1|2|3|4|5|6|7
-const stages: { number: Step; label: string; icon: string }[] = [
-  {number:1,label:'Inspection setup',icon:'assignment'},
-  {number:2,label:'Repair charges',icon:'receipt_long'},
-  {number:3,label:'Final settlement',icon:'balance'},
-  {number:4,label:'Process invoice',icon:'fact_check'},
-  {number:5,label:'Print / download',icon:'print'},
-  {number:6,label:'SMS delivery',icon:'sms'},
-  {number:7,label:'Closeout & vacate',icon:'lock_reset'},
-]
 
 function Panel({ children, className='' }: {children:ReactNode;className?:string}) {
   return <section className={`ts-surface ts-info-card ${className}`}>{children}</section>
@@ -48,7 +41,7 @@ function Chip({children}: {children:ReactNode}) {
 export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Props) {
   const [searchParams,setSearchParams] = useSearchParams()
   const requestedStep=Number(searchParams.get('step'))
-  const step:Step=Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep <= 7
+  const urlStep:Step=Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep <= 7
     ? requestedStep as Step : 1
   function setStep(value:Step) {
     setSearchParams({view:'moveout',step:String(value)})
@@ -57,6 +50,11 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const [loading,setLoading] = useState(true)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
+  const [loadError,setLoadError] = useState('')
+  const [chargeError,setChargeError] = useState('')
+  const [amountInvalid,setAmountInvalid] = useState(false)
+  const [removeCharge,setRemoveCharge] = useState<MoveOutCharge|null>(null)
+  const [completeConfirmation,setCompleteConfirmation] = useState(false)
   const [notice,setNotice] = useState('')
   const [revision,setRevision] = useState(0)
   const [inspectionDate,setInspectionDate] = useState(kenyaDate())
@@ -73,10 +71,11 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const [closeConfirmation,setCloseConfirmation] = useState(false)
   const [smsConfirmation,setSmsConfirmation] = useState(false)
 
-  const refresh = useCallback(() => setRevision(v => v+1),[])
+  const refresh = useCallback(() => {setLoading(true);setRevision(v => v+1)},[])
   useEffect(() => {
     let active = true
     setLoading(true)
+    setLoadError('')
     fetchMoveOutWorkspace(lease.id)
       .then(data => {
         if (!active) return
@@ -87,7 +86,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
           setInspectionNotes(data.inspection.notes ?? '')
         }
       })
-      .catch(e => {if(active)setError(e instanceof Error?e.message:'Unable to load inspection.')})
+      .catch(e => {if(active){setWorkspace(null);setLoadError(e instanceof Error?e.message:'Unable to load inspection.')}})
       .finally(() => {if(active)setLoading(false)})
     return () => {active=false}
   },[lease.id,revision])
@@ -110,6 +109,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const refund = obligations === null ? null : Math.max(0,agreedDeposit-obligations)
   const payable = obligations === null ? null : Math.max(0,obligations-agreedDeposit)
   const complete = inspection?.status === 'completed'
+  const step:Step = !inspection ? 1 : !complete&&urlStep>2 ? 2 : urlStep
   const canStart = ['active','notice_given','expired'].includes(lease.status)
   const finalInvoice = profile.invoices.find(i =>
     i.lease_id === lease.id && i.invoice_type === 'move_out' && i.status !== 'void',
@@ -123,31 +123,34 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     finally {setBusy(false)}
   }
   async function start() {
-    if(!canStart)return
+    if(!canStart||busy||inspection||!workspace?.schemaReady||!inspectionDate)return
     await mutation(()=>beginMoveOutInspection({
-      organizationId,leaseId:lease.id,tenantId:profile.tenant.id,unitId:lease.unit_id,date:inspectionDate,
-    }),'Inspection created. You can now add itemized charges.')
+      organizationId,leaseId:lease.id,tenantId:profile.tenant.id,unitId:lease.unit_id,date:inspectionDate,notes:inspectionNotes,
+    }),'Inspection created. You can now add itemised charges.')
   }
   function openNewCharge() {
-    setEditCharge(null);setChargeTitle('');setChargeAmount('');setChargeDescription('');setShowForm(true);setError('')
+    if(!inspection||complete||busy)return
+    setChargeError('');setAmountInvalid(false);setEditCharge(null);setChargeTitle('');setChargeAmount('');setChargeDescription('');setShowForm(true);setError('')
   }
   function openEditCharge(charge:MoveOutCharge) {
-    setEditCharge(charge);setChargeTitle(charge.title);setChargeAmount(String(charge.amount));
+    if(!inspection||complete||busy)return
+    setChargeError('');setAmountInvalid(false);setEditCharge(charge);setChargeTitle(charge.title);setChargeAmount(String(charge.amount));
     setChargeDescription(charge.description ?? '');setShowForm(true);setError('')
   }
   async function saveCharge(event:FormEvent) {
     event.preventDefault()
-    if (!inspection || complete)return
-    const amount=Number(chargeAmount)
-    if(!chargeTitle.trim()||!Number.isFinite(amount)||amount<=0) {
-      setError('Enter a name and a positive amount for the charge.');return
+    if (!inspection || complete || busy)return
+    const amount=parseRepairAmount(chargeAmount)
+    setAmountInvalid(amount===null)
+    if(amount===null || !chargeTitle.trim()) {
+      setChargeError(amount===null?'Check the charge amount':'Enter a charge name.');return
     }
-    setBusy(true);setError('')
+    setBusy(true);setChargeError('');setError('')
     try {
       if(editCharge)await editMoveOutCharge(editCharge.id,chargeTitle,amount,chargeDescription)
       else await addMoveOutCharge(inspection.id,chargeTitle,amount,chargeDescription)
       setShowForm(false);setNotice('Inspection charge saved.');refresh()
-    }catch(e){setError(e instanceof Error?e.message:'Could not save charge.')}
+    }catch(e){setChargeError(e instanceof Error?e.message:'Could not save charge.')}
     finally{setBusy(false)}
   }
   async function processInvoice() {
@@ -208,134 +211,41 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     payable: settlement?.tenant_payable ?? payable,
   }
 
-  if(loading)return <Panel><p className="text-sm text-[#737875]">Loading inspection workspace…</p></Panel>
+  if(loading)return <Panel><p role="status" className="mo-muted">Loading inspection workspace…</p></Panel>
+  if(loadError||!workspace?.schemaReady)return <section className="mo-card mo-empty" role="alert"><span className="mo-empty-icon mo-error"><Icon name="cloud_off"/></span><h3>Could not load inspection workspace</h3><p>{loadError||workspace?.error||'Inspection storage is unavailable.'}</p><button className="ra-button ra-primary" onClick={refresh}><Icon name="refresh"/> Retry</button></section>
+  if(!inspection&&!canStart)return <section className="mo-card mo-empty"><span className="mo-empty-icon"><Icon name="person_off"/></span><h3>Inspection setup cannot start</h3><p>There is no active or eligible tenancy for this handover. Inspections must be linked to an eligible tenancy.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to={'/properties/'+lease.propertyId}>View property units</Link></div></section>
+  const statusLabel=complete?'Inspection completed':inspection?'In progress':'Not started'
+  const locked=complete||busy
+  async function saveSetup(next:boolean) {
+    if(!inspection||locked||!inspectionDate)return
+    setBusy(true);setError('')
+    try {
+      await updateMoveOutInspection(inspection.id,{inspected_at:inspectionDate,notes:inspectionNotes||null})
+      setNotice('Inspection details saved.')
+      if(next)setStep(2)
+      refresh()
+    } catch(e){setError(e instanceof Error?e.message:'Unable to save inspection details.')}
+    finally{setBusy(false)}
+  }
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap justify-between items-center gap-3">
-        <div>
-          <p className="ts-eyebrow"><Icon name="verified_user"/> Dwellio · Property handover</p>
-          <h2 className="font-['Newsreader'] text-3xl sm:text-4xl text-[#10211c] mt-2">Move-out inspection <span className="text-[#1e6a59]">& settlement</span></h2>
-          <p className="text-[12px] text-[#737875] mt-1">Inspect, itemize, review financial obligations and prepare the final statement.</p>
-        </div>
-        <Chip>{complete?'Inspection completed':inspection?'Pending inspection':'Not started'}</Chip>
-      </div>
-
-      <Panel>
-        <div className="flex flex-wrap justify-between items-center gap-4">
-          <div className="flex items-center gap-3">
-            <div className="ts-avatar ts-avatar--large">{initials(profile.tenant.full_name)}</div>
-            <div><strong className="text-[17px] text-[#10211c]">{profile.tenant.full_name}</strong>
-              <p className="text-[12px] mt-1 text-[#737875]">{lease.propertyName} · {lease.buildingName} · {lease.unitName}</p>
-              <div className="mt-2"><Status status={lease.status}/></div>
-            </div>
-          </div>
-          <div className="flex gap-3 flex-wrap">
-            <div className="rounded-xl bg-[#e7f7ee] py-3 px-4">
-              <p className="text-[10px] text-[#737875] uppercase font-bold">Monthly rent</p>
-              <strong className="text-[14px]">{money(lease.rent_amount)}</strong>
-            </div>
-            <div className="rounded-xl bg-[#d8f5e6] py-3 px-4">
-              <p className="text-[10px] text-[#1e6a59] uppercase font-bold">Agreed deposit</p>
-              <strong className="text-[14px]">{money(agreedDeposit)}</strong>
-            </div>
-          </div>
-        </div>
-      </Panel>
-
-      <Panel>
-        <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
-          <div><p className="ts-eyebrow">Move-out lifecycle</p>
-            <h3 className="font-['Newsreader'] text-2xl text-[#10211c]">Inspection to closeout</h3></div>
-          <Chip>{complete?'Inspection signed off':'Inspection in progress'}</Chip>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
-          {stages.map(stage => <button key={stage.number} type="button" onClick={()=>setStep(stage.number)}
-            className={`rounded-xl p-3 text-left transition min-h-[104px] border-l-[3px] ${step===stage.number
-              ?'border-[#1e6a59] bg-[#d6f5e4] shadow-sm' :
-              'border-transparent bg-[#edf8f0] hover:bg-[#e1f1e7]'}`}>
-            <div className="flex justify-between text-[#1e6a59] text-[10px] font-extrabold">
-              {String(stage.number).padStart(2,'0')}<Icon name={stage.icon} className="!text-[17px]"/>
-            </div>
-            <strong className="text-[11px] mt-3 block leading-[17px] text-[#203e2c]">{stage.label}</strong>
-          </button>)}
-        </div>
-        <div className="flex flex-wrap gap-2 mt-5 p-2 bg-[#e2f2e8] rounded-xl">
-          {stages.map(s=><button key={s.number} type="button" onClick={()=>setStep(s.number)}
-            className={`text-[11px] px-3 py-2 rounded-lg ${s.number===step?'bg-white text-[#10211c] font-extrabold shadow':'text-[#4d6b5a] hover:bg-white/50'}`}>
-            {s.number}. {s.label}
-          </button>)}
-        </div>
-      </Panel>
-
-      {error && <div role="alert" className="rounded-xl bg-[#fff0ec] p-4 text-[12px] text-[#933f33]">{error}</div>}
-      {notice && <div role="status" className="rounded-xl bg-[#e2f2e8] p-4 text-[12px] text-[#1e6a59] flex gap-2"><Icon name="check_circle"/>{notice}</div>}
-      {workspace && !workspace.schemaReady && <div className="rounded-xl bg-[#fff4d9] p-4 text-[12px] text-[#8b6508]">{workspace.error}</div>}
-
-      {step===1 && <Panel>
-        <Heading icon="assignment" title="Inspection walkthrough setup" subtitle="Create or resume a physical inspection independently of move-out notice."/>
-        <div className="ts-detail-grid ts-detail-grid--four">
-          <div className="ts-detail"><div className="ts-detail-label">Assigned tenant</div><div className="ts-detail-value">{profile.tenant.full_name}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Property unit</div><div className="ts-detail-value">{lease.propertyName} · {lease.unitName}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Lease status</div><div className="ts-detail-value">{lease.status.replaceAll('_',' ')}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Inspection status</div><div className="ts-detail-value">{inspection?.status??'Not started'}</div></div>
-        </div>
-        <div className="grid sm:grid-cols-2 gap-4 mt-5">
-          <label className="text-[12px] font-bold text-[#42594d]">Inspection date
-            <input type="date" value={inspectionDate} onChange={e=>setInspectionDate(e.target.value)}
-              disabled={complete} className="block w-full mt-2 rounded-xl bg-[#f1faf4] border border-[#dcece2] p-3 text-sm"/>
-          </label>
-          <label className="text-[12px] font-bold text-[#42594d]">Inspection notes (optional)
-            <textarea rows={2} maxLength={1000} value={inspectionNotes} onChange={e=>setInspectionNotes(e.target.value)}
-              disabled={complete} placeholder="Keys, physical condition, any important context..."
-              className="block w-full mt-2 rounded-xl bg-[#f1faf4] border border-[#dcece2] p-3 text-sm"/>
-          </label>
-        </div>
-        <div className="ts-soft-notice"><Icon name="info"/>
-          Inspection does not terminate the lease, vacate the unit, create an invoice or deduct the deposit.
-        </div>
-        <div className="flex flex-wrap gap-3 mt-5 justify-end">
-          {!inspection?<button disabled={busy || !workspace?.schemaReady || !canStart} onClick={()=>void start()}
-            className="ts-button ts-button--primary"><Icon name="play_arrow"/> Begin inspection</button>:
-            !complete && <button disabled={busy} className="ts-button ts-button--secondary"
-              onClick={()=>void mutation(()=>updateMoveOutInspection(inspection.id,{inspected_at:inspectionDate,notes:inspectionNotes||null}),'Inspection details saved.')}>
-              <Icon name="save"/> Save changes</button>}
-          <button className="ts-button ts-button--primary" disabled={!inspection} onClick={()=>setStep(2)}>Proceed to charges <Icon name="arrow_forward"/></button>
-        </div>
-      </Panel>}
-
-      {step===2 && <Panel>
-        <Heading icon="receipt_long" title="Itemized inspection charges"
-          subtitle="Record repair and cleaning costs. Add a name, amount and optional description."
-          aside={!complete && <button disabled={!inspection} className="ts-button ts-button--primary" onClick={openNewCharge}><Icon name="add_circle"/> Add charge</button>}/>
-        {charges.length===0?<div className="ts-empty-state ts-empty-state--compact">
-          <Icon name="playlist_add"/><h3>No inspection charges</h3><p>Begin by adding the first itemized repair or cleaning expense.</p>
-        </div>:<div className="space-y-3">
-          {charges.map(c=><div key={c.id} className="rounded-xl bg-[#edf8f0] p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex gap-3 items-start">
-              <span className="ts-card-icon"><Icon name="handyman"/></span>
-              <div><strong className="text-[13px]">{c.title}</strong>{c.description && <p className="text-[11px] mt-1 text-[#737875]">{c.description}</p>}</div>
-            </div>
-            <div className="flex items-center gap-3 ml-auto">
-              <strong className="tabular-nums text-[13px] text-[#b2473f]">{money(c.amount)}</strong>
-              {!complete && <><button aria-label={`Edit ${c.title}`} onClick={()=>openEditCharge(c)} className="text-[#1e6a59]"><Icon name="edit"/></button>
-                <button aria-label={`Remove ${c.title}`} disabled={busy}
-                  onClick={()=>{if(window.confirm(`Remove ${c.title}?`))void mutation(()=>removeMoveOutCharge(c.id),'Charge removed.')}}
-                  className="text-[#a64038]"><Icon name="delete"/></button></>}
-            </div>
-          </div>)}
-        </div>}
-        <div className="rounded-xl bg-[#e2f2e8] p-5 mt-5 flex flex-wrap justify-between items-center gap-3">
-          <strong className="text-[12px] text-[#42594d]">Total inspection charges ({charges.length} items)</strong>
-          <strong className="text-xl text-[#10211c] tabular-nums">{money(subtotal)}</strong>
-        </div>
-        <div className="flex justify-end gap-3 mt-5 flex-wrap">
-          {inspection && !complete && <button disabled={busy} className="ts-button ts-button--secondary" onClick={()=>{
-            if(window.confirm('Complete inspection? You will no longer be able to edit these charges. Zero charges are allowed when no damage is found.'))
-              void mutation(()=>updateMoveOutInspection(inspection.id,{status:'completed'}),'Inspection marked completed.')
-          }}><Icon name="verified"/> Complete inspection</button>}
-          <button className="ts-button ts-button--primary" disabled={!inspection} onClick={()=>setStep(3)}>Review settlement <Icon name="arrow_forward"/></button>
-        </div>
-      </Panel>}
+    <div className="mo-workspace">
+      <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed':step===2?'Proposed tenancy charges · Separate from landlord expenses':'Handover workspace'}</span></div>
+      <section className="mo-card mo-tenancy">
+        <div className="mo-identity"><div className="mo-avatar">{initials(profile.tenant.full_name)}</div><div><h2>{profile.tenant.full_name}</h2><p>{lease.propertyName} · {lease.buildingName} · Unit {lease.unitName}</p><div className="mo-identity-status"><Status status={lease.status}/>{!lease.notice_date&&!complete&&<span>No formal move-out notice yet</span>}</div></div></div>
+        <div className="mo-tenancy-metrics"><div><p>Agreed deposit</p><strong>{money(agreedDeposit)}</strong></div><div><p>{step===1?'Inspection status':complete?'Final repair charges':'Proposed subtotal'}</p>{step===1?<span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'check_circle':inspection?'pending':'radio_button_unchecked'}/>{statusLabel}</span>:<strong>{money(subtotal)}</strong>}</div></div>
+      </section>
+      <InspectionProgress step={step} started={!!inspection} complete={complete} processed={financialReady} busy={busy} onStep={n=>setStep(n as Step)}/>
+      {error && <div role="alert" className="mo-banner mo-error"><Icon name="error"/>{error}</div>}
+      {notice && <div role="status" className="mo-banner mo-ok"><Icon name="check_circle"/>{notice}<button type="button" aria-label="Dismiss notification" onClick={()=>setNotice('')}><Icon name="close"/></button></div>}
+      {step===1 && <div className="mo-setup-grid">
+        <section className="mo-card mo-setup"><header className="mo-section-head"><div><h3>{complete?'1. Inspection setup (read-only)':inspection?'1. Inspection setup (resumed)':'1. Inspection setup'}</h3><p>{complete?'The completed inspection is locked. View its finalised repair charges.':inspection?'Update key handover notes or inspection date, or proceed to review itemised repair charges.':'Confirm the inspection date and record initial key or unit condition notes before adding proposed repair charges.'}</p></div></header>
+          <div className="mo-setup-fields"><label>Inspection date<input type="date" value={inspectionDate} onChange={e=>setInspectionDate(e.target.value)} disabled={locked} required/></label><div><span className="mo-field-label">Inspection status</span><div className="mo-status-box"><span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'lock':'pending'}/>{statusLabel}</span><small>{inspection?`${charges.length} proposed charges`:'Ready to begin'}</small></div></div></div>
+          <label className="mo-notes">Notes for keys or observed damage<textarea rows={4} maxLength={1000} value={inspectionNotes} onChange={e=>setInspectionNotes(e.target.value)} disabled={locked} placeholder="Record returned keys, access devices and observed damage…"/><small>{complete?'Inspection notes are locked.':'Optional during setup. You can update these notes before completing the inspection.'}</small></label>
+          <footer className="mo-setup-actions">{!inspection?<><button className="ra-button" disabled={busy} onClick={()=>setSearchParams({view:'overview'})}>Cancel</button><button className="ra-button ra-primary" disabled={busy||!inspectionDate} onClick={()=>void start()}><Icon name="play_arrow"/>{busy?'Starting…':'Begin inspection'}</button></>:<>{!complete&&<button disabled={busy||!inspectionDate} className="ra-button" onClick={()=>void saveSetup(false)}><Icon name="save"/> Save changes</button>}<button disabled={busy||(!complete&&!inspectionDate)} className="ra-button ra-primary" onClick={()=>complete?setStep(2):void saveSetup(true)}>{complete?'View finalised charges':'Proceed to charges'}<Icon name="arrow_forward"/></button></>}</footer>
+        </section>
+        <aside className="mo-setup-aside"><div className="mo-banner mo-info"><Icon name="info"/><div><strong>{lease.notice_date?'Inspection and notice are separate':'Early handover allowed'}</strong><p>Starting an inspection prepares proposed charges without changing the lease, issuing an invoice, vacating the unit or deducting the deposit.</p></div></div><section className="mo-card mo-details"><h3>Tenancy details</h3><dl><div><dt>Property</dt><dd>{lease.propertyName}</dd></div><div><dt>Unit</dt><dd>{lease.buildingName} · {lease.unitName}</dd></div><div><dt>Lease status</dt><dd>{lease.status.replaceAll('_',' ')}</dd></div><div><dt>Agreed deposit</dt><dd>{money(agreedDeposit)}</dd></div></dl></section></aside>
+      </div>}
+      {step===2 && inspection && <ChargeLedger charges={charges} inspection={inspection} busy={busy} onAdd={openNewCharge} onEdit={openEditCharge} onRemove={c=>{if(!complete&&!busy){setChargeError('');setRemoveCharge(c)}}} onComplete={()=>{if(!complete&&!busy){setChargeError('');setCompleteConfirmation(true)}}} onReview={()=>setStep(3)}/>}
 
       {step===3 && <div className="grid lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)] gap-5">
         <div className="space-y-5">
@@ -540,25 +450,20 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
         </div>
       </div>}
 
-      {showForm && <div className="ts-modal-shade">
-        <form className="ts-modal" role="dialog" aria-modal="true" aria-label={editCharge?'Edit inspection charge':'Add inspection charge'} onSubmit={e=>void saveCharge(e)}>
-          <div className="ts-modal-heading"><span className="ts-card-icon"><Icon name="handyman"/></span>
-            <div><p className="ts-eyebrow">Inspection ledger</p><h2>{editCharge?'Edit charge':'Add inspection charge'}</h2></div>
-            <button type="button" disabled={busy} onClick={()=>setShowForm(false)} className="ts-icon-button" aria-label="Close"><Icon name="close"/></button>
-          </div>
-          <div className="ts-form-stack">
-            <label>Charge name<input required minLength={2} maxLength={150} value={chargeTitle} onChange={e=>setChargeTitle(e.target.value)} placeholder="e.g. Repainting"/></label>
-            <label>Amount (KSh)<input required type="number" min="0.01" step="0.01" value={chargeAmount} onChange={e=>setChargeAmount(e.target.value)}/></label>
-            <label>Description (optional)<textarea rows={3} maxLength={1000} value={chargeDescription} onChange={e=>setChargeDescription(e.target.value)} placeholder="Location, damage, repair details..."/></label>
-          </div>
-          {error && <p role="alert" className="ts-form-error">{error}</p>}
-          <div className="ts-modal-actions">
-            <button type="button" disabled={busy} className="ts-button ts-button--secondary" onClick={()=>setShowForm(false)}>Cancel</button>
-            <button disabled={busy} className="ts-button ts-button--primary" type="submit">{busy?'Saving…':'Save charge'}</button>
-          </div>
+      {showForm && inspection && !complete && <ResidentSheet title={editCharge?'Edit repair charge':'Add repair charge'} context={profile.tenant.full_name+' · '+lease.propertyName+' '+lease.unitName} busy={busy} onClose={()=>setShowForm(false)} footer={<><button type="button" disabled={busy} className="ra-button" onClick={()=>setShowForm(false)}>Cancel</button><button disabled={busy} className="ra-button ra-primary" form="mo-charge-form" type="submit">{busy?'Saving…':'Save charge'}</button></>}>
+        <form id="mo-charge-form" className="mo-charge-form" noValidate onSubmit={e=>void saveCharge(e)}>
+          {chargeError&&<div className="ra-note ra-error" role="alert"><Icon name="error"/><div><strong>{chargeError}</strong>{amountInvalid&&<p>Enter a positive amount in KSh greater than 0.00 before saving.</p>}</div></div>}
+          <label>Charge name<input disabled={busy} required maxLength={150} value={chargeTitle} onChange={e=>setChargeTitle(e.target.value)} placeholder="e.g. Repainting"/></label>
+          <label>Amount (KSh)<span className="mo-currency-input"><span>KSh</span><input disabled={busy} inputMode="decimal" placeholder="0.00" value={chargeAmount} aria-invalid={amountInvalid} aria-describedby={amountInvalid?'mo-amount-error':undefined} onChange={e=>{setChargeAmount(e.target.value);setAmountInvalid(false);setChargeError('')}}/></span>{amountInvalid&&<small id="mo-amount-error" className="ra-invalid">Amount must be a positive number (e.g. 2,400.00).</small>}</label>
+          <label>Location & observed condition (optional)<textarea disabled={busy} rows={3} maxLength={1000} value={chargeDescription} onChange={e=>setChargeDescription(e.target.value)} placeholder="Location, damage, repair details…"/></label>
         </form>
-      </div>}
+      </ResidentSheet>}
+      {removeCharge&&inspection&&!complete&&<ResidentSheet title="Remove repair charge?" context={profile.tenant.full_name+' · '+lease.unitName} busy={busy} onClose={()=>setRemoveCharge(null)} footer={<><button className="ra-button" disabled={busy} onClick={()=>setRemoveCharge(null)}>Cancel</button><button className="ra-button ra-danger-solid" disabled={busy} onClick={async()=>{setBusy(true);setChargeError('');try{await removeMoveOutCharge(removeCharge.id);setRemoveCharge(null);setNotice('Charge removed.');refresh()}catch(e){setChargeError(e instanceof Error?e.message:'Could not remove charge.')}finally{setBusy(false)}}}>{busy?'Removing…':'Remove charge'}</button></>}>
+        <div className="ra-panel"><strong>{removeCharge.title}</strong><span>{money(removeCharge.amount)}</span>{removeCharge.description&&<p>{removeCharge.description}</p>}</div><div className="ra-note ra-warning"><Icon name="warning"/><p>This removes the proposed charge from the inspection subtotal. It does not affect landlord expenses or existing invoices.</p></div>{chargeError&&<p role="alert" className="ra-invalid">{chargeError}</p>}
+      </ResidentSheet>}
+      {completeConfirmation&&inspection&&!complete&&<ResidentSheet title="Complete inspection?" context={profile.tenant.full_name+' · '+lease.unitName} busy={busy} onClose={()=>setCompleteConfirmation(false)} footer={<><button className="ra-button" disabled={busy} onClick={()=>setCompleteConfirmation(false)}>Cancel</button><button className="ra-button ra-primary" disabled={busy} onClick={async()=>{setBusy(true);setChargeError('');try{await updateMoveOutInspection(inspection.id,{status:'completed'});setCompleteConfirmation(false);setNotice('Inspection marked completed.');refresh();onRefresh()}catch(e){setChargeError(e instanceof Error?e.message:'Could not complete inspection.')}finally{setBusy(false)}}}>{busy?'Completing…':'Complete inspection'}</button></>}>
+        <div className="ra-panel"><strong>Proposed repair subtotal ({charges.length} items)</strong><span>{money(subtotal)}</span></div><div className="ra-note ra-warning"><Icon name="lock"/><p>Completing the inspection locks the charges. {charges.length===0?'This inspection will have zero repair deductions. ':''}No invoice or deposit settlement will be processed yet.</p></div>{chargeError&&<p role="alert" className="ra-invalid">{chargeError}</p>}
+      </ResidentSheet>}
     </div>
   )
 }
-

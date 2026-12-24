@@ -134,6 +134,7 @@ export async function beginMoveOutInspection(args: {
   tenantId: string
   unitId: string
   date: string
+  notes?: string
 }): Promise<void> {
   const { data: auth, error: authError } = await supabase.auth.getUser()
   if (authError) throw authError
@@ -145,6 +146,7 @@ export async function beginMoveOutInspection(args: {
     unit_id: args.unitId,
     inspection_date: `${args.date}T12:00:00+03:00`,
     inspected_by: auth.user.id,
+    notes: args.notes?.trim() || null,
   })
   if (error) throw error
 }
@@ -185,8 +187,9 @@ export async function editMoveOutCharge(
 }
 
 export async function removeMoveOutCharge(id: string) {
-  const { error } = await supabase.from('move_out_inspection_bills').delete().eq('id', id)
+  const { data, error } = await supabase.from('move_out_inspection_bills').delete().eq('id', id).select('id')
   if (error) throw error
+  if (!data?.length) throw new Error('The charge can no longer be removed. Refresh and check the inspection status.')
 }
 
 export async function finalizeMoveOut(
@@ -242,3 +245,4 @@ export async function sendMoveOutInvoiceSms(invoiceId: string): Promise<SendMove
   if (!result) throw new Error('SMS backend did not return the requested invoice result.')
   return { environment: batch.environment, ...result }
 }
+
