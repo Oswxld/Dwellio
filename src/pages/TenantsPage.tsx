@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 
 import PageSkeleton from '../components/loading/PageSkeleton'
-import TenantDirectoryView from '../features/tenants/components/TenantDirectoryView'
+import TenantDirectoryView, { DirectoryLoadError } from '../features/tenants/components/TenantDirectoryView'
 import TenantProfileView from '../features/tenants/components/TenantProfileView'
 import { Icon } from '../features/tenants/components/tenantUi'
 import {
@@ -41,23 +41,15 @@ export default function TenantsPage({ organizationId }: Props) {
   if (loading) return <PageSkeleton variant="dashboard" />
 
   if (error || !data) return (
-    <main className="tenants-stitch">
-      <div className="ts-surface ts-info-card" role="alert">
-        <div className="ts-card-heading">
-          <span className="ts-card-icon"><Icon name="error_outline"/></span>
-          <h3>Unable to load tenant information</h3>
-        </div>
-        <p className="ts-muted-note">{error || 'No tenant records were returned.'}</p>
-        <button type="button" className="ts-button ts-button--primary" style={{marginTop:18}}
-          onClick={() => setRevision(v => v+1)}>Retry</button>
-      </div>
+    <main className="tenants-stitch tenants-directory-shell">
+      <DirectoryLoadError onRetry={() => setRevision(v => v+1)}/>
     </main>
   )
 
   const profile = tenantId ? data.profiles.find(item => item.tenant.id === tenantId) : null
 
   return (
-    <main className="tenants-stitch">
+    <main className={'tenants-stitch'+(!tenantId?' tenants-directory-shell':'')}>
       {tenantId
         ? profile
           ? <TenantProfileView
@@ -73,7 +65,7 @@ export default function TenantsPage({ organizationId }: Props) {
               <h2 className="ts-section-title" style={{marginTop:22}}>Tenant not found</h2>
               <p className="ts-muted-note">This tenant is not available in your organization.</p>
             </div>
-        : <TenantDirectoryView profiles={data.profiles}/>}
+        : <TenantDirectoryView data={data}/>}
     </main>
   )
 }

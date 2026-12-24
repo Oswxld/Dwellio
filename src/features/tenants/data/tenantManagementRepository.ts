@@ -1,4 +1,5 @@
 import { supabase } from '../../../lib/supabase'
+import { fetchOrganizationName, fetchOrganizationProperties } from '../../properties/data/propertiesRepository'
 
 export type TenantRecord = {
   id: string
@@ -82,6 +83,9 @@ export type TenantProfile = {
 
 export type TenantDirectoryData = {
   profiles: TenantProfile[]
+  organizationName: string
+  properties: { id: string; name: string }[]
+  loadedAt: string
 }
 
 function numberValue(value: unknown): number {
@@ -228,15 +232,20 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
 }
 
 export async function fetchTenantDirectory(organizationId: string): Promise<TenantDirectoryData> {
-  const tenantResult = await supabase.from('tenants')
-    .select('id, full_name, email, phone, identification_type, date_of_birth, status, user_id, created_at')
-    .eq('organization_id', organizationId)
-    .is('deleted_at', null)
-    .order('full_name')
+  const [tenantResult, organizationName, organizationProperties] = await Promise.all([
+    supabase.from('tenants')
+      .select('id, full_name, email, phone, identification_type, date_of_birth, status, user_id, created_at')
+      .eq('organization_id', organizationId)
+      .is('deleted_at', null)
+      .order('full_name'),
+    fetchOrganizationName(organizationId),
+    fetchOrganizationProperties(organizationId),
+  ])
+  const properties = organizationProperties.map(({id,name}) => ({id,name}))
   if (tenantResult.error) throw tenantResult.error
 
   const tenants = (tenantResult.data ?? []) as TenantRecord[]
-  if (!tenants.length) return { profiles: [] }
+  if (!tenants.length) return { profiles: [], organizationName, properties, loadedAt: new Date().toISOString() }
   const tenantIds = new Set(tenants.map(tenant => tenant.id))
 
   const [leasesResult, contactResult] = await Promise.all([
@@ -344,6 +353,7 @@ export async function fetchTenantDirectory(organizationId: string): Promise<Tena
   const requests = (requestResult.data ?? []) as TenantMoveOutRequest[]
 
   return {
+    organizationName, properties, loadedAt: new Date().toISOString(),
     profiles: tenants.map(tenant => ({
       tenant,
       leases: leases.filter(lease => lease.tenant_id === tenant.id)
@@ -408,4 +418,3 @@ export async function updateTenantContactDetails(
     throw new Error('Tenant details could not be updated. Check your organization permissions.')
   }
 }
-
