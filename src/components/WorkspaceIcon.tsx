@@ -35,6 +35,10 @@ const icons:Record<string,ReactNode>={
   event_available:<><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5"/></>,
   tune:<><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="18" r="2" fill="white"/></>,
   close:<path d="m5 5 14 14M5 19 19 5"/>,
+  edit:<><path d="m14 5 5 5M4 20l5-1L21 7l-5-5L4 14l-1 7Z"/></>,
+  water_drop:<path d="M12 3C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-12ZM8 15c0 2 1 3 3 3"/>,
+  delete_sweep:<><path d="M5 6h14M9 6V3h6v3M7 6l1 14h8l1-14M10 10v6m4-6v6"/></>,
+  bolt:<path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/>,
   cloud_off:<><path d="M3 3l18 18M7 7a6 6 0 0 1 11 1 5 5 0 0 1 2 9M5 10a5 5 0 0 0 0 10h11"/></>,
 }
 export default function WorkspaceIcon({name,className=''}:{name:string;className?:string}){

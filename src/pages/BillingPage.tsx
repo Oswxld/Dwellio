@@ -980,16 +980,10 @@ export default function BillingPage() {
 
             {step === 'services' && (
               <section className="space-y-5">
-                <div>
-                  <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#1e6a59]">Property configuration</span>
-                  <h2 className="mt-1 text-2xl font-semibold text-[#111e19]">Billing services</h2>
-                  <p className="mt-1 text-sm text-[#424845]">
-                    Confirm what this property charges, who receives each charge, and how each rate is calculated.
-                  </p>
-                </div>
-
                 <BillingServicesPanel
+                  key={property.id+':'+cycle.id}
                   propertyId={property.id}
+                  propertyName={property.name}
                   effectiveFrom={cycle.period_start}
                   effectiveDate={cycle.period_end}
                   onChanged={refreshDashboard}

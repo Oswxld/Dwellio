@@ -1,1060 +1,283 @@
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type FormEvent,
-} from 'react'
-
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import Icon from '../../../components/WorkspaceIcon'
 import {
   createBillingServiceConfiguration,
   fetchBillingServicesManagerData,
   updateBillingServiceConfiguration,
   type BillingServicesManagerData,
   type ManagedBillingApplicability,
-  type ManagedBillingMethod,
   type ManagedBillingService,
+  type ManagedBillingUnit,
 } from '../data/billingServicesRepository'
+import {initialOpenings, missingUnits, openingPayload, validateOpenings, validateService, type ServiceFormState} from '../data/serviceEditorDraft'
+import './billing-services-stitch.css'
 
-type BillingServicesPanelProps = {
-  propertyId: string
-  effectiveFrom: string
-  effectiveDate: string
-  onChanged: () => Promise<void>
-  initialData?: BillingServicesManagerData
+type Props={
+  propertyId:string
+  propertyName?:string
+  effectiveFrom:string
+  effectiveDate:string
+  allowDateEdit?:boolean
+  onChanged:()=>Promise<void>
+  initialData?:BillingServicesManagerData
+}
+type Mode={type:'closed'}|{type:'detail';serviceId:string}|{type:'create'}|{type:'edit';serviceId:string}
+type Stage='form'|'meters'|'review'
+const empty:BillingServicesManagerData={services:[],units:[]}
+const defaults=(effectiveFrom:string):ServiceFormState=>({name:'',billingMethod:'fixed',applicability:'mandatory',isActive:true,rate:'',effectiveFrom})
+const money=(value:number|null)=>value===null?'No rate set':'KSh '+value.toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2})
+const dateLabel=(date:string|null)=>date?new Date(date+'T12:00:00').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'Not set'
+const numberLabel=(value:number|null)=>value===null?'Not recorded':value.toLocaleString('en-KE',{maximumFractionDigits:3})
+const methodLabel=(method:ServiceFormState['billingMethod'])=>method==='usage'?'Usage-based':'Fixed'
+const rateUnit=(method:ServiceFormState['billingMethod'])=>method==='usage'?'per unit consumed':'per period'
+const ruleLabel=(value:ManagedBillingApplicability)=>value==='mandatory'?'Mandatory':value==='optional'?'Optional':'Off'
+function serviceIcon(name:string,method:ServiceFormState['billingMethod']){
+  const n=name.toLowerCase()
+  return n.includes('water')?'water_drop':n.includes('garbage')||n.includes('waste')?'delete_sweep':n.includes('electric')?'bolt':method==='usage'?'data_usage':'receipt_long'
+}
+function errorMessage(error:unknown){
+  return error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'The billing service operation failed.'
+}
+function Badge({kind='neutral',icon,children}:{kind?:'good'|'warn'|'neutral';icon?:string;children:ReactNode}){
+  return <span className={'bs-badge bs-'+kind}>{icon&&<Icon name={icon}/>} {children}</span>
+}
+function Button({children,primary=false,onClick,disabled=false,type='button',busy=false}:{children:ReactNode;primary?:boolean;onClick?:()=>void;disabled?:boolean;type?:'button'|'submit';busy?:boolean}){
+  return <button type={type} className={'bs-button '+(primary?'bs-primary':'bs-secondary')} disabled={disabled} aria-busy={busy||undefined} onClick={onClick}>{children}</button>
+}
+function SurfaceState({title,description,icon,children}:{title:string;description:string;icon:string;children?:ReactNode}){
+  return <section className="bs-surface bs-empty"><span className="bs-icon"><Icon name={icon}/></span><h3>{title}</h3><p>{description}</p>{children}</section>
+}
+function ServiceStatus({active}:{active:boolean}){
+  return <Badge kind={active?'good':'neutral'} icon={active?'check_circle':'pause_circle'}>{active?'Active':'Inactive'}</Badge>
+}
+function DataRows({entries}:{entries:[string,ReactNode][]}){
+  return <dl className="bs-data-rows">{entries.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+}
+function Rate({value,method}:{value:number|null;method:ServiceFormState['billingMethod']}){
+  return <>{money(value)}{value!==null?' '+rateUnit(method):''}</>
 }
 
-type ServiceFormState = {
-  name: string
-  billingMethod: ManagedBillingMethod
-  applicability: ManagedBillingApplicability
-  isActive: boolean
-  rate: string
+export function ServiceCard({service,onDetail,onEdit,disabled=false}:{service:ManagedBillingService;onDetail:()=>void;onEdit:()=>void;disabled?:boolean}){
+  const usage=service.billingMethod==='usage',missing=Math.max(0,service.unitCount-service.meterCount)
+  return <article className="bs-surface bs-service-card" aria-label={service.name+' billing service'}>
+    <div className="bs-service-top">
+      <div className="bs-service-heading"><span className="bs-icon"><Icon name={serviceIcon(service.name,service.billingMethod)}/></span><div><div className="bs-service-title"><h3>{service.name}</h3><ServiceStatus active={service.isActive}/></div><p>{methodLabel(service.billingMethod)} · {ruleLabel(service.applicability)}</p></div></div>
+      <div className="bs-rate"><strong><Rate value={service.currentRate} method={service.billingMethod}/></strong><p>{service.rateEffectiveFrom?'Effective from '+dateLabel(service.rateEffectiveFrom):'No applicable rate for this date'}</p></div>
+    </div>
+    <div className="bs-service-bottom">
+      {usage?<div className="bs-coverage"><span>{service.meterCount} of {service.unitCount} meters configured</span>{missing>0?<Badge kind="warn" icon="warning">{missing} missing</Badge>:<Badge kind="good" icon="check_circle">Configured</Badge>}</div>:<p>{service.isActive&&service.applicability==='mandatory'?'Configured for all '+service.unitCount+' units':service.isActive&&service.applicability==='optional'?'Optional charge':'Service not active'} · No meters required</p>}
+      <div className="bs-actions"><button className="bs-link" disabled={disabled} onClick={onDetail} type="button">Detail</button><button className="bs-link bs-edit" disabled={disabled} onClick={onEdit} type="button"><Icon name="edit"/> Edit</button></div>
+    </div>
+  </article>
 }
-
-type PanelMode =
-  | { type: 'closed' }
-  | { type: 'detail'; serviceId: string }
-  | { type: 'create' }
-  | { type: 'edit'; serviceId: string }
-
-type FormStage = 'form' | 'review'
-
-const emptyManagerData: BillingServicesManagerData = {
-  services: [],
-  units: [],
+function ServiceDetails({service,units,onEdit,onConfigure,onBack,propertyName}:{service:ManagedBillingService;units:ManagedBillingUnit[];onEdit:()=>void;onConfigure:()=>void;onBack:()=>void;propertyName?:string}){
+  const missing=missingUnits(units,service)
+  return <section className="bs-detail">
+    <button type="button" className="bs-link bs-back" onClick={onBack}><Icon name="arrow_back"/> Back to billing services</button>
+    <div className="bs-heading"><div><p>{propertyName?propertyName+' / ':''}Billing services / {service.name}</p><div className="bs-service-title"><h2>{service.name}</h2><ServiceStatus active={service.isActive}/></div></div><Button primary onClick={onEdit}><Icon name="edit"/> Edit service</Button></div>
+    <div className="bs-surface bs-detail-info"><DataRows entries={[
+      ['Rate',<Rate value={service.currentRate} method={service.billingMethod}/>],
+      ['Method',methodLabel(service.billingMethod)],['Applicability',ruleLabel(service.applicability)],['Effective from',dateLabel(service.rateEffectiveFrom)]
+    ]}/></div>
+    {service.billingMethod==='usage'&&service.meters.some(m=>m.latestReading===null)&&<div className="bs-warning" role="status"><Icon name="warning"/><div><h3>Configured meters without readings</h3><p>{service.meters.filter(m=>m.latestReading===null).length} configured meters have no recorded reading. Review these meters in Billing; existing history cannot be changed here.</p></div></div>}
+    {service.billingMethod==='usage'&&(missing.length?<div className="bs-warning" role="status"><Icon name="warning"/><div><h3>{missing.length} {missing.length===1?'unit missing':'units missing'} {service.name.toLowerCase()} {missing.length===1?'meter':'meters'}</h3><p>{service.meterCount} of {service.unitCount} units have configured meters. Configure {missing.slice(0,8).map(u=>u.name).join(', ')}{missing.length>8?' and '+(missing.length-8)+' more':''} before the next billing run.</p><Button primary onClick={onConfigure}>Configure meters</Button></div></div>:<div className="bs-notice"><Icon name="check_circle"/> {service.meterCount} of {service.unitCount} meters configured.</div>)}
+  </section>
 }
-
-const createDefaults: ServiceFormState = {
-  name: '',
-  billingMethod: 'fixed',
-  applicability: 'mandatory',
-  isActive: true,
-  rate: '',
+function Summary({form,propertyName,unitCount}:{form:ServiceFormState;propertyName?:string;unitCount:number}){
+  return <aside className="bs-surface bs-summary"><h3>Summary</h3><DataRows entries={[
+    ['Property',(propertyName??'Selected property')+' ('+unitCount+' units)'],
+    ['Method',methodLabel(form.billingMethod)],
+    ['Rate',form.rate.trim()?<Rate value={Number.isFinite(Number(form.rate))?Number(form.rate):null} method={form.billingMethod}/>: 'Not set'],
+    ['Rule',ruleLabel(form.applicability)+' · '+(form.isActive?'Active':'Inactive')],
+    ['Effective',dateLabel(form.effectiveFrom)]
+  ]}/>{form.billingMethod==='usage'&&<p>Next: Set up opening meter readings for missing meters. Existing readings are preserved.</p>}</aside>
 }
-
-function money(value: number | null) {
-  if (value === null) return 'No rate set'
-
-  return new Intl.NumberFormat('en-KE', {
-    style: 'currency',
-    currency: 'KES',
-    maximumFractionDigits: 2,
-  }).format(value)
+function Choice({selected,onClick,children,description}:{selected:boolean;onClick:()=>void;children:ReactNode;description?:string}){
+  return <button type="button" role="radio" aria-checked={selected} className={'bs-choice'+(selected?' selected':'')} onClick={onClick}><strong>{children}</strong>{description&&<small>{description}</small>}</button>
 }
-
-function serviceIcon(name: string, method: ManagedBillingMethod) {
-  const normalized = name.toLowerCase()
-
-  if (normalized.includes('water')) return 'water_drop'
-  if (normalized.includes('electric')) return 'bolt'
-  if (normalized.includes('garbage') || normalized.includes('waste')) {
-    return 'delete_sweep'
+function ServiceForm({form,setForm,editableDate,propertyName,unitCount,allowOff}:{form:ServiceFormState;setForm:(p:Partial<ServiceFormState>)=>void;editableDate:boolean;propertyName?:string;unitCount:number;allowOff:boolean}){
+  return <div className="bs-editor-grid">
+    <div className="bs-form-fields">
+      <label>Service name<input autoComplete="off" value={form.name} onChange={e=>setForm({name:e.target.value})} placeholder="e.g. Water"/></label>
+      <fieldset><legend>Billing method</legend><div className="bs-choice-grid" role="radiogroup" aria-label="Billing method">
+        <Choice selected={form.billingMethod==='fixed'} onClick={()=>setForm({billingMethod:'fixed'})} description="Same flat fee every billing period">Fixed</Choice>
+        <Choice selected={form.billingMethod==='usage'} onClick={()=>setForm({billingMethod:'usage'})} description="Calculated from meter readings">Usage-based</Choice>
+      </div></fieldset>
+      <label>{form.billingMethod==='usage'?'Rate per unit consumed':'Rate per period'}<div className="bs-rate-input"><span>KSh</span><input inputMode="decimal" value={form.rate} onChange={e=>setForm({rate:e.target.value})} placeholder="0.00"/><small>{rateUnit(form.billingMethod)}</small></div></label>
+      <label>Effective from<input type="date" value={form.effectiveFrom} readOnly={!editableDate} onChange={e=>setForm({effectiveFrom:e.target.value})}/>{!editableDate&&<small>Effective date is determined by the selected billing cycle.</small>}</label>
+      <fieldset><legend>Applicability</legend><div className="bs-choice-grid" role="radiogroup" aria-label="Applicability">
+        <Choice selected={form.applicability==='mandatory'} onClick={()=>setForm({applicability:'mandatory'})}>Mandatory</Choice><Choice selected={form.applicability==='optional'} onClick={()=>setForm({applicability:'optional'})}>Optional</Choice>
+        {allowOff&&<Choice selected={form.applicability==='off'} onClick={()=>setForm({applicability:'off'})}>Off (existing)</Choice>}
+      </div></fieldset>
+      <fieldset><legend>Status</legend><div className="bs-choice-grid" role="radiogroup" aria-label="Status"><Choice selected={form.isActive} onClick={()=>setForm({isActive:true})}>Active</Choice><Choice selected={!form.isActive} onClick={()=>setForm({isActive:false})}>Inactive</Choice></div></fieldset>
+    </div>
+    <Summary form={form} propertyName={propertyName} unitCount={unitCount}/>
+  </div>
+}
+export function MeterSetup({units,service,openingReadings,search,onSearch,onReading,onReset}:{units:ManagedBillingUnit[];service:ManagedBillingService|null;openingReadings:Record<string,string>;search:string;onSearch:(v:string)=>void;onReading:(id:string,v:string)=>void;onReset:()=>void}){
+  const configured=new Set(service?.meteredUnitIds??[])
+  const count=units.filter(u=>configured.has(u.id)).length
+  const query=search.trim().toLowerCase()
+  const filtered=units.filter(u=>[u.name,u.buildingName,u.floorName].some(v=>v.toLowerCase().includes(query)))
+  return <div className="bs-editor-grid">
+    <div className="bs-meter-setup">
+      <div className="bs-meter-tools"><label className="bs-search"><Icon name="search"/><input type="search" aria-label="Search units" value={search} onChange={e=>onSearch(e.target.value)} placeholder={'Search all '+units.length+' units…'}/></label><Button onClick={onReset} disabled={count===units.length}>Set new meters to 0</Button></div>
+      <p>Existing meters keep their recorded history. Only new meters accept an opening reading. New meters default to 0; verify each actual opening reading before saving.</p>
+      <div className="bs-meter-list bs-surface">
+        {filtered.map(unit=>{
+          const existing=configured.has(unit.id)
+          const meters=service?.meters.filter(m=>m.unitId===unit.id)??[]
+          return <div className="bs-meter-row" key={unit.id}>
+            <div><div className="bs-service-title"><strong>{unit.name}</strong><Badge kind={existing?'good':'warn'} icon={existing?'check_circle':'add'}>{existing?'Configured':'New meter'}</Badge></div><p>{[unit.buildingName,unit.floorName].filter(Boolean).join(' · ')}</p>
+              {existing&&<p>{meters.map(m=>m.serial).join(', ')||'Existing meter'} · History preserved</p>}</div>
+            {existing?<div className="bs-existing-reading"><span>Latest {meters.length>1?'readings':'reading'}</span>{meters.length?meters.map(m=><strong key={m.id} title={m.serial}>{numberLabel(m.latestReading)}</strong>):<strong>Not recorded</strong>}</div>:
+            <label className="bs-opening-input">Opening reading<input inputMode="decimal" aria-label={unit.name+' opening reading'} value={openingReadings[unit.id]??''} onChange={e=>onReading(unit.id,e.target.value)}/></label>}
+          </div>
+        })}
+        {!filtered.length&&<p className="bs-no-match">{units.length?'No units match your search.':'This property has no units yet.'}</p>}
+      </div>
+    </div>
+    <aside className="bs-surface bs-summary"><h3>Meter summary</h3><DataRows entries={ [['Property units',units.length+' units'],['Configured',count+' meters'],['To create',(units.length-count)+' meters']] }/></aside>
+  </div>
+}
+export function ServiceReview({form,propertyName,units,service,openingReadings}:{form:ServiceFormState;propertyName?:string;units:ManagedBillingUnit[];service:ManagedBillingService|null;openingReadings:Record<string,string>}){
+  const usage=form.billingMethod==='usage'
+  const missing=usage?missingUnits(units,service):[]
+  const changed=missing.filter(u=>Number(openingReadings[u.id])!==0)
+  const existing=usage?units.length-missing.length:0
+  return <div className="bs-review">
+    <div className="bs-surface bs-review-info"><DataRows entries={[
+      ['Service',form.name.trim()],['Rate',<Rate value={Number(form.rate)} method={form.billingMethod}/>],['Method',methodLabel(form.billingMethod)],
+      ['Applicability',ruleLabel(form.applicability)+' · '+(form.isActive?'Active':'Inactive')],['Effective date',dateLabel(form.effectiveFrom)],['Property units',units.length+' units']
+    ]}/></div>
+    {usage&&<section className="bs-surface bs-review-info"><h3>Meter updates</h3><p><Icon name="add"/> <strong>{missing.length} meters to create</strong>{missing.length>0?' ('+missing.slice(0,8).map(u=>u.name).join(', ')+(missing.length>8?' and '+(missing.length-8)+' more':'')+')':''}</p>
+      <p><Icon name="edit"/> <strong>{changed.length} opening {changed.length===1?'reading':'readings'} changed</strong>{changed.length>0?' ('+changed.slice(0,8).map(u=>u.name+' → '+numberLabel(Number(openingReadings[u.id]))).join(', ')+(changed.length>8?' and '+(changed.length-8)+' more':'')+')':''}</p>
+      <p>{existing} existing configured {existing===1?'unit remains':'units remain'} unchanged, with their recorded meter history intact.</p></section>}
+    <div className="bs-notice"><Icon name="check_circle"/><div><strong>Ready to save</strong><p>Saving {service?'updates':'creates'} {form.name.trim()}{propertyName?' for '+propertyName:''}{usage?' and creates '+missing.length+' new meters':''}, effective {dateLabel(form.effectiveFrom)}.</p></div></div>
+  </div>
+}
+export default function BillingServicesPanel({propertyId,propertyName,effectiveFrom,effectiveDate,allowDateEdit=false,onChanged,initialData}:Props){
+  const [data,setData]=useState(initialData??empty)
+  const [viewDate,setViewDate]=useState(effectiveDate)
+  const [revision,setRevision]=useState(0)
+  const [loading,setLoading]=useState(!initialData)
+  const [loadError,setLoadError]=useState('')
+  const [saving,setSaving]=useState(false)
+  const submitting=useRef(false)
+  const [uncertain,setUncertain]=useState(false)
+  const [error,setError]=useState('')
+  const [success,setSuccess]=useState('')
+  const [mode,setMode]=useState<Mode>({type:'closed'})
+  const [stage,setStage]=useState<Stage>('form')
+  const [form,setForm]=useState(defaults(effectiveFrom))
+  const [openingReadings,setOpeningReadings]=useState<Record<string,string>>({})
+  const [search,setSearch]=useState('')
+  const selectedService=mode.type==='detail'||mode.type==='edit'?data.services.find(s=>s.id===mode.serviceId)??null:null
+  const editService=mode.type==='edit'?selectedService:null
+  const originalFocus=useRef<HTMLElement|null>(null)
+  const editorRef=useRef<HTMLDivElement>(null)
+  const editing=mode.type==='create'||mode.type==='edit'
+  useEffect(()=>{
+    let active=true
+    setLoadError('')
+    if(initialData&&revision===0&&viewDate===effectiveDate){setData(initialData);setLoading(false);return}
+    setLoading(true)
+    void fetchBillingServicesManagerData(propertyId,viewDate).then(value=>{if(active)setData(value)}).catch(e=>{if(active)setLoadError(errorMessage(e))}).finally(()=>{if(active)setLoading(false)})
+    return()=>{active=false}
+  },[propertyId,viewDate,revision,effectiveDate,initialData])
+  useEffect(()=>{
+    if(editing){
+      const old=document.body.style.overflow
+      document.body.style.overflow='hidden'
+      editorRef.current?.focus()
+      return()=>{document.body.style.overflow=old;originalFocus.current?.focus()}
+    }
+  },[editing])
+  function openEditor(service?:ManagedBillingService,atMeters=false){
+    originalFocus.current=document.activeElement instanceof HTMLElement?document.activeElement:null
+    setSuccess('');setError('');setUncertain(false);setSearch('')
+    const date=allowDateEdit?viewDate:effectiveFrom
+    setForm(service?{name:service.name,billingMethod:service.billingMethod,applicability:service.applicability,isActive:service.isActive,rate:service.currentRate===null?'':String(service.currentRate),effectiveFrom:date}:defaults(date))
+    setOpeningReadings(initialOpenings(data.units,service))
+    setMode(service?{type:'edit',serviceId:service.id}:{type:'create'})
+    setStage(atMeters&&service&&service.currentRate!==null?'meters':'form')
   }
-  if (normalized.includes('parking')) return 'local_parking'
-  if (normalized.includes('internet') || normalized.includes('wifi')) return 'wifi'
-
-  return method === 'usage' ? 'speed' : 'payments'
-}
-
-function applicabilityLabel(value: ManagedBillingApplicability) {
-  if (value === 'mandatory') return 'Mandatory'
-  if (value === 'optional') return 'Optional'
-  return 'Off'
-}
-
-function errorMessage(error: unknown) {
-  if (error instanceof Error) return error.message
-
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'message' in error &&
-    typeof error.message === 'string'
-  ) {
-    return error.message
+  function close(){
+    if(submitting.current||uncertain)return
+    setMode({type:'closed'});setError('')
   }
-
-  return 'The billing service operation failed.'
-}
-
-export default function BillingServicesPanel({
-  propertyId,
-  effectiveFrom,
-  effectiveDate,
-  onChanged,
-  initialData,
-}: BillingServicesPanelProps) {
-  const [data, setData] = useState<BillingServicesManagerData>(
-    initialData ?? emptyManagerData,
-  )
-  const [loading, setLoading] = useState(!initialData)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
-  const [mode, setMode] = useState<PanelMode>({ type: 'closed' })
-  const [form, setForm] = useState<ServiceFormState>(createDefaults)
-  const [stage, setStage] = useState<FormStage>('form')
-  const [unitSearch, setUnitSearch] = useState('')
-  const [openingReadings, setOpeningReadings] = useState<Record<string, string>>({})
-
-  const selectedService = useMemo(() => {
-    if (mode.type !== 'detail' && mode.type !== 'edit') return null
-    return data.services.find(service => service.id === mode.serviceId) ?? null
-  }, [data.services, mode])
-
-  const visibleUnits = useMemo(() => {
-    const query = unitSearch.trim().toLowerCase()
-    if (!query) return data.units
-
-    return data.units.filter(unit => unit.name.toLowerCase().includes(query))
-  }, [data.units, unitSearch])
-
-  const changedOpeningReadings = useMemo(
-    () =>
-      Object.values(openingReadings).filter(value => {
-        const numeric = Number(value)
-        return Number.isFinite(numeric) && numeric !== 0
-      }).length,
-    [openingReadings],
-  )
-
-  useEffect(() => {
-    if (initialData) {
-      setData(initialData)
-      setLoading(false)
+  function goNext(){
+    let issue=validateService(form)
+    if(!issue&&stage==='meters')issue=validateOpenings(data.units,editService,openingReadings)
+    if(issue){setError(issue);return}
+    setError('')
+    setStage(stage==='form'&&form.billingMethod==='usage'?'meters':'review')
+  }
+  function reloadRecords(){
+    setMode({type:'closed'});setUncertain(false);setError('');setLoadError('');setRevision(v=>v+1)
+  }
+  async function save(){
+    if(submitting.current||uncertain||!editing)return
+    const invalid=validateService(form)||(form.billingMethod==='usage'?validateOpenings(data.units,editService,openingReadings):'')
+    if(invalid){setError(invalid);return}
+    const readings=openingPayload(form,data.units,editService,openingReadings)
+    if(mode.type==='edit'&&!editService){setError('The service is no longer available. Reload records.');return}
+    submitting.current=true;setSaving(true);setError('')
+    let result:{serviceId:string;metersCreated:number;nonZeroOpenings:number}
+    try{
+      const input={propertyId,name:form.name.trim(),billingMethod:form.billingMethod,applicability:form.applicability,isActive:form.isActive,rate:Number(form.rate),effectiveFrom:form.effectiveFrom,openingReadings:readings}
+      if(mode.type==='edit'&&editService)result=await updateBillingServiceConfiguration({...input,serviceId:editService.id})
+      else result=await createBillingServiceConfiguration({...input,applicability:form.applicability==='off'?'mandatory':form.applicability})
+    }catch(e){
+      // Existing service writes use multiple requests. A response failure may
+      // occur after some records were saved; never replay the mutation blindly.
+      setError(errorMessage(e)+' The save may have been partially applied. Reload records before attempting another save.')
+      setUncertain(true);setSaving(false);submitting.current=false
       return
     }
-
-    void loadManagerData()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId, effectiveDate])
-
-  async function loadManagerData() {
-    try {
-      setLoading(true)
-      setError('')
-
-      const nextData = await fetchBillingServicesManagerData(
-        propertyId,
-        effectiveDate,
-      )
-
-      setData(nextData)
-    } catch (loadError) {
-      console.error('[BillingServicesPanel] load failed', loadError)
-      setError(errorMessage(loadError))
-    } finally {
-      setLoading(false)
-    }
+    setMode({type:'closed'})
+    setSuccess(form.name.trim()+' saved'+(form.billingMethod==='usage'?' — '+result.metersCreated+' '+(result.metersCreated===1?'meter':'meters')+' created and '+result.nonZeroOpenings+' non-zero opening '+(result.nonZeroOpenings===1?'reading':'readings')+' recorded. Existing meter history unchanged.':'.'))
+    if(allowDateEdit)setViewDate(form.effectiveFrom)
+    setRevision(v=>v+1)
+    try{await onChanged()}catch{setLoadError('Service saved, but the billing workspace could not refresh. Reload records before continuing.')}
+    finally{setSaving(false);submitting.current=false}
   }
-
-  function initializeOpeningReadings(service?: ManagedBillingService | null) {
-    const metered = new Set(service?.meteredUnitIds ?? [])
-
-    setOpeningReadings(
-      Object.fromEntries(
-        data.units.map(unit => [
-          unit.id,
-          metered.has(unit.id) ? '' : '0',
-        ]),
-      ),
-    )
-  }
-
-  function openCreate() {
-    setError('')
-    setSuccess('')
-    setForm(createDefaults)
-    setStage('form')
-    setUnitSearch('')
-    initializeOpeningReadings(null)
-    setMode({ type: 'create' })
-  }
-
-  function openDetail(service: ManagedBillingService) {
-    setError('')
-    setSuccess('')
-    setMode({ type: 'detail', serviceId: service.id })
-  }
-
-  function openEdit(service: ManagedBillingService) {
-    setError('')
-    setSuccess('')
-    setForm({
-      name: service.name,
-      billingMethod: service.billingMethod,
-      applicability: service.applicability,
-      isActive: service.isActive,
-      rate: service.currentRate === null ? '' : String(service.currentRate),
-    })
-    setStage('form')
-    setUnitSearch('')
-    initializeOpeningReadings(service)
-    setMode({ type: 'edit', serviceId: service.id })
-  }
-
-  function closePanel() {
-    if (saving) return
-    setMode({ type: 'closed' })
-    setError('')
-    setStage('form')
-  }
-
-  function updateOpeningReading(unitId: string, value: string) {
-    setOpeningReadings(previous => ({
-      ...previous,
-      [unitId]: value,
-    }))
-  }
-
-  function resetOpeningReadings() {
-    setOpeningReadings(previous =>
-      Object.fromEntries(
-        Object.keys(previous).map(unitId => [unitId, '0']),
-      ),
-    )
-  }
-
-  function missingMeterUnitIds(service?: ManagedBillingService | null) {
-    const existing = new Set(service?.meteredUnitIds ?? [])
-    return data.units.filter(unit => !existing.has(unit.id)).map(unit => unit.id)
-  }
-
-  function validateForm() {
-    const rate = Number(form.rate)
-
-    if (!form.name.trim()) {
-      setError('Enter a billing service name.')
-      return false
-    }
-
-    if (!Number.isFinite(rate) || rate < 0) {
-      setError('Enter a valid rate of zero or more.')
-      return false
-    }
-
-    if (form.billingMethod === 'usage') {
-      const service = mode.type === 'edit' ? selectedService : null
-      const missingIds = new Set(missingMeterUnitIds(service))
-
-      for (const [unitId, value] of Object.entries(openingReadings)) {
-        if (!missingIds.has(unitId)) continue
-
-        const numeric = Number(value)
-        if (!Number.isFinite(numeric) || numeric < 0) {
-          setError('Every new meter needs a valid opening reading of zero or more.')
-          return false
-        }
+  const totalSteps=form.billingMethod==='usage'?3:2
+  const step=stage==='form'?1:stage==='meters'?2:totalSteps
+  const title=stage==='form'?(mode.type==='edit'?'Edit '+(selectedService?.name??'service'):'Add billing service'):stage==='meters'?'Opening meter readings':'Review billing service'
+  return <div className="billing-services-stitch">
+    {success&&<div className="bs-notice" role="status"><Icon name="check_circle"/>{success}</div>}
+    {mode.type==='detail'&&selectedService&&!loading&&!loadError?
+      <ServiceDetails service={selectedService} units={data.units} propertyName={propertyName} onBack={close} onEdit={()=>openEditor(selectedService)} onConfigure={()=>openEditor(selectedService,true)}/>:
+      <>
+        <div className="bs-heading"><div><h2>Billing services</h2><p>{propertyName?propertyName+' · ':''}{data.units.length} units · Configure flat fees and metered charges</p></div><Button primary disabled={loading||!!loadError||saving} onClick={()=>openEditor()}><Icon name="add"/> Add service</Button></div>
+        {allowDateEdit&&<label className="bs-date-filter">Rates as of <input type="date" aria-label="Rates as of" value={viewDate} disabled={loading||saving||editing} onChange={e=>{if(e.target.value){setViewDate(e.target.value);setSuccess('');setMode({type:'closed'})}}}/></label>}
+        {loading?<div className="bs-loading" aria-busy="true" role="status"><p><Icon name="progress_activity"/> Loading billing services…</p>{[0,1].map(n=><div className="bs-surface bs-skeleton" key={n}><i/><i/></div>)}</div>:
+          loadError?<section className="bs-warning" role="alert"><Icon name="cloud_off"/><div><h3>Could not load billing services</h3><p>{loadError}</p><Button onClick={reloadRecords}><Icon name="refresh"/> Retry</Button></div></section>:
+          data.services.length===0?<SurfaceState icon="tune" title="No services yet" description="Add flat fees like garbage or metered utilities like water so they are included in billing runs."><Button primary onClick={()=>openEditor()} disabled={saving}><Icon name="add"/> Add service</Button></SurfaceState>:
+          <div className="bs-list">{data.services.map(service=><ServiceCard key={service.id} service={service} disabled={saving} onDetail={()=>{setMode({type:'detail',serviceId:service.id});setSuccess('')}} onEdit={()=>openEditor(service)}/>)}</div>}
+      </>}
+    {editing&&<div className="bs-overlay"><div className="bs-editor" ref={editorRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title} onKeyDown={e=>{
+      if(e.key==='Escape'){e.preventDefault();close()}
+      if(e.key==='Tab'&&editorRef.current){const controls=Array.from(editorRef.current.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),a[href]'))
+        if(!controls.length)return;const first=controls[0],last=controls[controls.length-1]
+        if(e.shiftKey&&(document.activeElement===first||document.activeElement===editorRef.current)){e.preventDefault();last.focus()}
+        else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
       }
-    }
-
-    setError('')
-    return true
-  }
-
-  function openingReadingPayload(service?: ManagedBillingService | null) {
-    if (form.billingMethod !== 'usage') return []
-
-    const missingIds = new Set(missingMeterUnitIds(service))
-
-    return data.units
-      .filter(unit => missingIds.has(unit.id))
-      .map(unit => ({
-        unitId: unit.id,
-        value: Number(openingReadings[unit.id] ?? 0),
-      }))
-  }
-
-  async function submitCreate() {
-    if (!validateForm()) return
-
-    try {
-      setSaving(true)
-      setError('')
-      setSuccess('')
-
-      await createBillingServiceConfiguration({
-        propertyId,
-        name: form.name,
-        billingMethod: form.billingMethod,
-        applicability:
-          form.applicability === 'off'
-            ? 'mandatory'
-            : form.applicability,
-        isActive: form.isActive,
-        rate: Number(form.rate),
-        effectiveFrom,
-        openingReadings: openingReadingPayload(null),
-      })
-
-      await Promise.all([
-        loadManagerData(),
-        onChanged(),
-      ])
-
-      setSuccess(`${form.name.trim()} billing service created.`)
-      setMode({ type: 'closed' })
-    } catch (saveError) {
-      console.error('[BillingServicesPanel] create failed', saveError)
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function submitEdit() {
-    if (!selectedService || !validateForm()) return
-
-    try {
-      setSaving(true)
-      setError('')
-      setSuccess('')
-
-      await updateBillingServiceConfiguration({
-        serviceId: selectedService.id,
-        propertyId,
-        name: form.name,
-        billingMethod: form.billingMethod,
-        applicability: form.applicability,
-        isActive: form.isActive,
-        rate: Number(form.rate),
-        effectiveFrom,
-        openingReadings: openingReadingPayload(selectedService),
-      })
-
-      await Promise.all([
-        loadManagerData(),
-        onChanged(),
-      ])
-
-      setSuccess(`${form.name.trim()} billing service updated.`)
-      setMode({ type: 'closed' })
-    } catch (saveError) {
-      console.error('[BillingServicesPanel] update failed', saveError)
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  function handleReview(event: FormEvent) {
-    event.preventDefault()
-    if (validateForm()) setStage('review')
-  }
-
-  return (
-    <>
-      <section className="rounded-xl bg-white p-5 sm:p-6 shadow-[0_14px_40px_rgba(22,42,35,.06)]">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#1e6a59]">
-              Property configuration
-            </div>
-            <h2 className="mt-1 font-['Newsreader'] text-xl text-[#111e19]">
-              Billing services
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#424845]">
-              Manage what this property charges, who receives each charge, and how the rate is calculated.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={openCreate}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#10211c] px-4 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(16,33,28,.16)] transition hover:-translate-y-0.5"
-          >
-            <span className="material-symbols-outlined text-[18px]">add</span>
-            Add billing service
-          </button>
-        </div>
-
-        {error && mode.type === 'closed' && (
-          <div className="mt-4 rounded-lg bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">
-            {error}
-          </div>
-        )}
-
-        {success && (
-          <div className="mt-4 rounded-lg bg-[#a8f1db]/40 px-4 py-3 text-sm text-[#005142]">
-            {success}
-          </div>
-        )}
-
-        {loading ? (
-          <div className="mt-5 grid gap-3 lg:grid-cols-2">
-            {[0, 1, 2, 3].map(item => (
-              <div
-                key={item}
-                className="h-28 animate-pulse rounded-xl bg-[#e7f7ee]"
-              />
-            ))}
-          </div>
-        ) : data.services.length === 0 ? (
-          <div className="mt-5 rounded-xl bg-[#e7f7ee] p-6 text-center">
-            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg bg-white text-[#1e6a59] shadow-sm">
-              <span className="material-symbols-outlined">receipt_long</span>
-            </div>
-            <div className="mt-3 text-sm font-semibold">No billing services yet</div>
-            <p className="mt-1 text-xs text-[#424845]">
-              Add rent-related charges, utilities, garbage, internet, parking or any other property service.
-            </p>
-          </div>
-        ) : (
-          <div className="mt-5 grid gap-3 lg:grid-cols-2">
-            {data.services.map(service => {
-              const usage = service.billingMethod === 'usage'
-              const missingMeters = Math.max(0, service.unitCount - service.meterCount)
-
-              return (
-                <button
-                  key={service.id}
-                  type="button"
-                  onClick={() => openDetail(service)}
-                  className="group flex w-full items-start justify-between gap-4 rounded-xl bg-[#e7f7ee] p-4 text-left transition hover:-translate-y-0.5 hover:bg-[#e2f2e8] hover:shadow-[0_10px_24px_rgba(22,42,35,.06)]"
-                >
-                  <div className="flex min-w-0 items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white text-[#1e6a59] shadow-sm">
-                      <span className="material-symbols-outlined text-[20px]">
-                        {serviceIcon(service.name, service.billingMethod)}
-                      </span>
-                    </div>
-
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <strong className="truncate text-sm text-[#111e19]">
-                          {service.name}
-                        </strong>
-                        <span className="rounded bg-[#dcece2] px-2 py-0.5 text-[10px] font-medium text-[#424845]">
-                          {usage ? 'Usage-based' : 'Fixed'} · {applicabilityLabel(service.applicability)}
-                        </span>
-                      </div>
-
-                      <div className="mt-1 text-xs text-[#424845]">
-                        {usage
-                          ? `${service.meterCount} / ${service.unitCount} meters`
-                          : `${money(service.currentRate)} / billing period`}
-                      </div>
-
-                      {usage && (
-                        <div className="mt-1 text-xs font-semibold text-[#111e19]">
-                          {money(service.currentRate)} per unit consumed
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 flex-col items-end gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                        service.isActive
-                          ? 'bg-[#a8f1db]/40 text-[#26705f]'
-                          : 'bg-[#dcece2] text-[#737875]'
-                      }`}
-                    >
-                      {service.isActive ? 'Active' : 'Inactive'}
-                    </span>
-
-                    {usage && missingMeters > 0 && (
-                      <span className="text-[10px] font-semibold text-[#93000a]">
-                        {missingMeters} meter{missingMeters === 1 ? '' : 's'} missing
-                      </span>
-                    )}
-
-                    <span className="material-symbols-outlined text-[18px] text-[#737875] transition group-hover:translate-x-0.5">
-                      arrow_forward
-                    </span>
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </section>
-
-      {mode.type !== 'closed' && (
-        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-[#10211c]/35 p-0 backdrop-blur-[2px] sm:items-center sm:p-6">
-          <div className="max-h-[92vh] w-full overflow-y-auto rounded-t-2xl bg-[#edfdf3] shadow-[0_28px_70px_rgba(16,33,28,.22)] sm:max-w-4xl sm:rounded-2xl">
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#dcece2] bg-[#edfdf3]/95 px-5 py-4 backdrop-blur-xl sm:px-6">
-              <div>
-                <div className="text-[10px] font-semibold uppercase tracking-[.14em] text-[#1e6a59]">
-                  Billing services
-                </div>
-                <h3 className="mt-0.5 font-['Newsreader'] text-2xl">
-                  {mode.type === 'create'
-                    ? stage === 'review'
-                      ? 'Review new service'
-                      : 'Add billing service'
-                    : mode.type === 'edit'
-                      ? 'Edit billing service'
-                      : selectedService?.name ?? 'Billing service'}
-                </h3>
-              </div>
-
-              <button
-                type="button"
-                onClick={closePanel}
-                className="flex h-9 w-9 items-center justify-center rounded-lg bg-white text-[#424845] shadow-sm"
-                aria-label="Close billing service panel"
-              >
-                <span className="material-symbols-outlined text-[20px]">close</span>
-              </button>
-            </div>
-
-            <div className="p-5 sm:p-6">
-              {error && (
-                <div className="mb-5 rounded-lg bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">
-                  {error}
-                </div>
-              )}
-
-              {mode.type === 'detail' && selectedService && (
-                <ServiceDetails
-                  service={selectedService}
-                  onEdit={() => openEdit(selectedService)}
-                />
-              )}
-
-              {(mode.type === 'create' || mode.type === 'edit') && stage === 'form' && (
-                <ServiceForm
-                  form={form}
-                  setForm={setForm}
-                  units={visibleUnits}
-                  allUnitCount={data.units.length}
-                  unitSearch={unitSearch}
-                  setUnitSearch={setUnitSearch}
-                  openingReadings={openingReadings}
-                  updateOpeningReading={updateOpeningReading}
-                  resetOpeningReadings={resetOpeningReadings}
-                  existingMeteredUnitIds={
-                    mode.type === 'edit' && selectedService
-                      ? new Set(selectedService.meteredUnitIds)
-                      : new Set<string>()
-                  }
-                  changedOpeningReadings={changedOpeningReadings}
-                  onSubmit={handleReview}
-                  saving={saving}
-                />
-              )}
-
-              {(mode.type === 'create' || mode.type === 'edit') && stage === 'review' && (
-                <ServiceReview
-                  form={form}
-                  unitCount={data.units.length}
-                  meterCount={
-                    form.billingMethod === 'usage'
-                      ? mode.type === 'edit' && selectedService
-                        ? Math.max(
-                            0,
-                            data.units.length - selectedService.meteredUnitIds.length,
-                          )
-                        : data.units.length
-                      : 0
-                  }
-                  changedOpeningReadings={changedOpeningReadings}
-                  effectiveFrom={effectiveFrom}
-                  saving={saving}
-                  onBack={() => setStage('form')}
-                  onConfirm={() =>
-                    void (
-                      mode.type === 'create'
-                        ? submitCreate()
-                        : submitEdit()
-                    )
-                  }
-                />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
-
-function ServiceDetails({
-  service,
-  onEdit,
-}: {
-  service: ManagedBillingService
-  onEdit: () => void
-}) {
-  const usage = service.billingMethod === 'usage'
-
-  return (
-    <div className="space-y-5">
-      <div className="rounded-xl bg-white p-5 shadow-[0_14px_40px_rgba(22,42,35,.05)]">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e7f7ee] text-[#1e6a59]">
-              <span className="material-symbols-outlined">
-                {serviceIcon(service.name, service.billingMethod)}
-              </span>
-            </div>
-            <div>
-              <h4 className="text-lg font-semibold">{service.name}</h4>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Pill>{usage ? 'Usage-based' : 'Fixed'}</Pill>
-                <Pill>{applicabilityLabel(service.applicability)}</Pill>
-                <Pill tone={service.isActive ? 'green' : 'muted'}>
-                  {service.isActive ? 'Active' : 'Inactive'}
-                </Pill>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={onEdit}
-            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#10211c] px-4 text-sm font-semibold text-white"
-          >
-            <span className="material-symbols-outlined text-[18px]">edit</span>
-            Edit service
-          </button>
-        </div>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <DetailCard label={usage ? 'Rate per unit consumed' : 'Rate per billing period'} value={money(service.currentRate)} />
-        <DetailCard label="Applicability" value={applicabilityLabel(service.applicability)} />
-        <DetailCard label="Status" value={service.isActive ? 'Active' : 'Inactive'} />
-        {usage && (
-          <>
-            <DetailCard label="Meters configured" value={`${service.meterCount} / ${service.unitCount}`} />
-            <DetailCard label="Units missing meters" value={String(Math.max(0, service.unitCount - service.meterCount))} />
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function ServiceForm({
-  form,
-  setForm,
-  units,
-  allUnitCount,
-  unitSearch,
-  setUnitSearch,
-  openingReadings,
-  updateOpeningReading,
-  resetOpeningReadings,
-  existingMeteredUnitIds,
-  changedOpeningReadings,
-  onSubmit,
-  saving,
-}: {
-  form: ServiceFormState
-  setForm: React.Dispatch<React.SetStateAction<ServiceFormState>>
-  units: BillingServicesManagerData['units']
-  allUnitCount: number
-  unitSearch: string
-  setUnitSearch: (value: string) => void
-  openingReadings: Record<string, string>
-  updateOpeningReading: (unitId: string, value: string) => void
-  resetOpeningReadings: () => void
-  existingMeteredUnitIds: Set<string>
-  changedOpeningReadings: number
-  onSubmit: (event: FormEvent) => void
-  saving: boolean
-}) {
-  return (
-    <form onSubmit={onSubmit} className="space-y-5">
-      <section className="rounded-xl bg-white p-5 shadow-[0_14px_40px_rgba(22,42,35,.05)]">
-        <h4 className="font-['Newsreader'] text-xl">Service information</h4>
-
-        <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          <label className="sm:col-span-2">
-            <span className="text-xs font-semibold text-[#424845]">Service name</span>
-            <input
-              id="billing-service-name"
-              name="billing-service-name"
-              value={form.name}
-              onChange={event =>
-                setForm(previous => ({ ...previous, name: event.target.value }))
-              }
-              placeholder="e.g. Water"
-              className="mt-1 h-11 w-full rounded-lg bg-[#e7f7ee] px-3 text-sm outline-none ring-[#1e6a59] focus:bg-white focus:ring-2"
-            />
-          </label>
-
-          <div>
-            <div className="text-xs font-semibold text-[#424845]">Applicability</div>
-            <div className="mt-1 grid grid-cols-2 gap-2">
-              {(['mandatory', 'optional'] as const).map(value => (
-                <ChoiceButton
-                  key={value}
-                  active={form.applicability === value}
-                  onClick={() =>
-                    setForm(previous => ({ ...previous, applicability: value }))
-                  }
-                >
-                  {value === 'mandatory' ? 'Mandatory' : 'Optional'}
-                </ChoiceButton>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="text-xs font-semibold text-[#424845]">Service status</div>
-            <button
-              type="button"
-              onClick={() =>
-                setForm(previous => ({ ...previous, isActive: !previous.isActive }))
-              }
-              className={`mt-1 flex h-11 w-full items-center justify-between rounded-lg px-3 text-sm font-semibold ${
-                form.isActive
-                  ? 'bg-[#a8f1db]/40 text-[#26705f]'
-                  : 'bg-[#dcece2] text-[#737875]'
-              }`}
-            >
-              <span>{form.isActive ? 'Active' : 'Inactive'}</span>
-              <span className="material-symbols-outlined text-[18px]">
-                {form.isActive ? 'toggle_on' : 'toggle_off'}
-              </span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <section className="rounded-xl bg-white p-5 shadow-[0_14px_40px_rgba(22,42,35,.05)]">
-        <h4 className="font-['Newsreader'] text-xl">Billing method</h4>
-        <p className="mt-1 text-xs text-[#424845]">
-          Choose whether this service uses a constant charge or consumption readings.
-        </p>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <MethodCard
-            active={form.billingMethod === 'fixed'}
-            icon="payments"
-            title="Fixed"
-            description="Charge the same amount every billing period."
-            onClick={() =>
-              setForm(previous => ({ ...previous, billingMethod: 'fixed' }))
-            }
-          />
-          <MethodCard
-            active={form.billingMethod === 'usage'}
-            icon="speed"
-            title="Usage-based"
-            description="Calculate the charge from meter readings."
-            onClick={() =>
-              setForm(previous => ({ ...previous, billingMethod: 'usage' }))
-            }
-          />
-        </div>
-
-        <label className="mt-4 block max-w-sm">
-          <span className="text-xs font-semibold text-[#424845]">
-            {form.billingMethod === 'usage'
-              ? 'Rate per unit consumed'
-              : 'Rate per billing period'}
-          </span>
-          <div className="mt-1 flex h-11 items-center rounded-lg bg-[#e7f7ee] px-3 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#1e6a59]">
-            <span className="mr-2 text-xs font-semibold text-[#737875]">KES</span>
-            <input
-              id="billing-service-rate"
-              name="billing-service-rate"
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.rate}
-              onChange={event =>
-                setForm(previous => ({ ...previous, rate: event.target.value }))
-              }
-              placeholder="0"
-              className="h-full min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none"
-            />
-          </div>
-        </label>
-      </section>
-
-      {form.billingMethod === 'usage' && (
-        <section className="rounded-xl bg-white p-5 shadow-[0_14px_40px_rgba(22,42,35,.05)]">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h4 className="font-['Newsreader'] text-xl">Initial meter setup</h4>
-              <p className="mt-1 max-w-2xl text-xs leading-relaxed text-[#424845]">
-                Dwellio will create a meter for each unit that does not already have one for this service. Every new meter starts at 0 unless you enter the real opening reading.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={resetOpeningReadings}
-              className="rounded-lg bg-[#e7f7ee] px-3 py-2 text-xs font-semibold text-[#26705f]"
-            >
-              Set new meters to 0
-            </button>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-xs text-[#424845]">
-              <strong className="text-[#111e19]">{allUnitCount} units</strong>
-              {' · '}
-              {changedOpeningReadings} opening reading{changedOpeningReadings === 1 ? '' : 's'} changed from 0
-            </div>
-
-            <input
-              id="billing-service-unit-search"
-              name="billing-service-unit-search"
-              value={unitSearch}
-              onChange={event => setUnitSearch(event.target.value)}
-              placeholder="Search units..."
-              className="h-9 rounded-lg bg-[#e7f7ee] px-3 text-xs outline-none focus:bg-white focus:ring-2 focus:ring-[#1e6a59]"
-            />
-          </div>
-
-          <div className="mt-4 overflow-hidden rounded-xl border border-[#dcece2]">
-            <div className="grid grid-cols-[1fr_1fr] bg-[#e7f7ee] px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#737875] sm:grid-cols-[1.2fr_1fr_1fr]">
-              <span>Unit</span>
-              <span className="hidden sm:block">Meter</span>
-              <span>Opening reading</span>
-            </div>
-
-            <div className="max-h-72 overflow-y-auto bg-white">
-              {units.map(unit => {
-                const alreadyMetered = existingMeteredUnitIds.has(unit.id)
-
-                return (
-                  <div
-                    key={unit.id}
-                    className="grid grid-cols-[1fr_1fr] items-center gap-3 border-t border-[#edf3ef] px-4 py-3 text-sm first:border-t-0 sm:grid-cols-[1.2fr_1fr_1fr]"
-                  >
-                    <strong>{unit.name}</strong>
-                    <span className="hidden text-xs text-[#424845] sm:block">
-                      {alreadyMetered ? 'Existing meter' : 'New meter'}
-                    </span>
-                    {alreadyMetered ? (
-                      <span className="text-xs font-semibold text-[#26705f]">Configured</span>
-                    ) : (
-                      <input
-                        id={`opening-reading-${unit.id}`}
-                        name={`opening-reading-${unit.id}`}
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={openingReadings[unit.id] ?? '0'}
-                        onChange={event =>
-                          updateOpeningReading(unit.id, event.target.value)
-                        }
-                        className="h-9 w-full rounded-lg bg-[#e7f7ee] px-3 text-sm font-semibold outline-none focus:bg-white focus:ring-2 focus:ring-[#1e6a59]"
-                      />
-                    )}
-                  </div>
-                )
-              })}
-
-              {units.length === 0 && (
-                <div className="px-4 py-6 text-center text-xs text-[#737875]">
-                  No units match your search.
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={saving}
-          className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-[#10211c] px-5 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          Review service
-          <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-        </button>
-      </div>
-    </form>
-  )
-}
-
-function ServiceReview({
-  form,
-  unitCount,
-  meterCount,
-  changedOpeningReadings,
-  effectiveFrom,
-  saving,
-  onBack,
-  onConfirm,
-}: {
-  form: ServiceFormState
-  unitCount: number
-  meterCount: number
-  changedOpeningReadings: number
-  effectiveFrom: string
-  saving: boolean
-  onBack: () => void
-  onConfirm: () => void
-}) {
-  return (
-    <div className="space-y-5">
-      <section className="rounded-xl bg-white p-5 shadow-[0_14px_40px_rgba(22,42,35,.05)]">
-        <div className="flex items-start gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e7f7ee] text-[#1e6a59]">
-            <span className="material-symbols-outlined">
-              {serviceIcon(form.name, form.billingMethod)}
-            </span>
-          </div>
-          <div>
-            <h4 className="text-lg font-semibold">{form.name.trim()}</h4>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Pill>{form.billingMethod === 'usage' ? 'Usage-based' : 'Fixed'}</Pill>
-              <Pill>{applicabilityLabel(form.applicability)}</Pill>
-              <Pill tone={form.isActive ? 'green' : 'muted'}>
-                {form.isActive ? 'Active' : 'Inactive'}
-              </Pill>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <DetailCard
-            label={form.billingMethod === 'usage' ? 'Rate per unit' : 'Rate per period'}
-            value={money(Number(form.rate))}
-          />
-          <DetailCard label="Effective from" value={effectiveFrom} />
-          {form.billingMethod === 'usage' && (
-            <>
-              <DetailCard label="Property units" value={String(unitCount)} />
-              <DetailCard label="Meters to create" value={String(meterCount)} />
-              <DetailCard label="Opening readings changed" value={String(changedOpeningReadings)} />
-            </>
-          )}
-        </div>
-      </section>
-
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <button
-          type="button"
-          onClick={onBack}
-          disabled={saving}
-          className="h-11 rounded-lg bg-[#e7f7ee] px-5 text-sm font-semibold text-[#111e19] disabled:opacity-50"
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          onClick={onConfirm}
-          disabled={saving}
-          className="h-11 rounded-lg bg-[#1e6a59] px-5 text-sm font-semibold text-white shadow-[0_4px_14px_rgba(29,105,88,.24)] disabled:opacity-50"
-        >
-          {saving ? 'Saving…' : 'Save billing service'}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function ChoiceButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  children: React.ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`h-11 rounded-lg px-3 text-sm font-semibold transition ${
-        active
-          ? 'bg-[#10211c] text-white shadow-sm'
-          : 'bg-[#e7f7ee] text-[#424845]'
-      }`}
-    >
-      {children}
-    </button>
-  )
-}
-
-function MethodCard({
-  active,
-  icon,
-  title,
-  description,
-  onClick,
-}: {
-  active: boolean
-  icon: string
-  title: string
-  description: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`rounded-xl p-4 text-left transition ${
-        active
-          ? 'bg-[#10211c] text-white shadow-[0_8px_20px_rgba(16,33,28,.14)]'
-          : 'bg-[#e7f7ee] text-[#111e19]'
-      }`}
-    >
-      <span className="material-symbols-outlined text-[22px]">{icon}</span>
-      <div className="mt-2 text-sm font-semibold">{title}</div>
-      <div className={`mt-1 text-xs ${active ? 'text-[#b7cbc3]' : 'text-[#424845]'}`}>
-        {description}
-      </div>
-    </button>
-  )
-}
-
-function DetailCard({
-  label,
-  value,
-}: {
-  label: string
-  value: string
-}) {
-  return (
-    <div className="rounded-xl bg-[#e7f7ee] p-4">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-[#737875]">
-        {label}
-      </div>
-      <div className="mt-1 text-sm font-semibold text-[#111e19]">{value}</div>
-    </div>
-  )
-}
-
-function Pill({
-  children,
-  tone = 'default',
-}: {
-  children: React.ReactNode
-  tone?: 'default' | 'green' | 'muted'
-}) {
-  const toneClass =
-    tone === 'green'
-      ? 'bg-[#a8f1db]/40 text-[#26705f]'
-      : tone === 'muted'
-        ? 'bg-[#dcece2] text-[#737875]'
-        : 'bg-[#e2f2e8] text-[#424845]'
-
-  return (
-    <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${toneClass}`}>
-      {children}
-    </span>
-  )
+    }}>
+      <header className="bs-editor-header"><div><p>{mode.type==='edit'?selectedService?.name??'Edit service':'Add billing service'}{propertyName?' · '+propertyName:''} · Step {step} of {totalSteps}</p><h2>{title}</h2></div><button type="button" className="bs-close" aria-label="Close editor" disabled={saving||uncertain} onClick={close}><Icon name="close"/></button></header>
+      <main className="bs-editor-body">
+        {error&&<div className="bs-error" role="alert"><Icon name="warning"/><p>{error}</p></div>}
+        {stage==='form'?<ServiceForm form={form} setForm={patch=>setForm(v=>({...v,...patch}))} editableDate={allowDateEdit} propertyName={propertyName} unitCount={data.units.length} allowOff={editService?.applicability==='off'}/>:
+          stage==='meters'?<MeterSetup units={data.units} service={editService} openingReadings={openingReadings} search={search} onSearch={setSearch} onReading={(id,value)=>setOpeningReadings(v=>({...v,[id]:value}))} onReset={()=>setOpeningReadings(initialOpenings(data.units,editService))}/>:
+          <ServiceReview form={form} propertyName={propertyName} units={data.units} service={editService} openingReadings={openingReadings}/>}
+      </main>
+      <footer className="bs-editor-footer">
+        {uncertain?<Button primary onClick={reloadRecords}><Icon name="refresh"/> Reload records</Button>:<>
+          <Button disabled={saving} onClick={()=>stage==='form'?close():setStage(stage==='review'&&form.billingMethod==='usage'?'meters':'form')}>{stage==='form'?'Cancel':stage==='review'?'Back to edit':'Back'}</Button>
+          <Button primary disabled={saving} busy={saving} onClick={()=>stage==='review'?void save():goNext()}>{saving?<><Icon name="progress_activity"/> Saving…</>:stage==='review'?'Save billing service':stage==='meters'?'Review service':form.billingMethod==='usage'?'Continue to meters':'Review changes'}{stage!=='review'&&<Icon name="arrow_forward"/>}</Button>
+        </>}
+      </footer>
+    </div></div>}
+  </div>
 }

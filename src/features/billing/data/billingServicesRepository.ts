@@ -1,4 +1,5 @@
 import { supabase } from '../../../lib/supabase'
+import { fetchPropertyStructure } from '../../properties/data/propertyStructureRepository'
 
 export type ManagedBillingMethod = 'fixed' | 'usage'
 export type ManagedBillingApplicability = 'mandatory' | 'optional' | 'off'
@@ -6,6 +7,15 @@ export type ManagedBillingApplicability = 'mandatory' | 'optional' | 'off'
 export type ManagedBillingUnit = {
   id: string
   name: string
+  buildingName: string
+  floorName: string
+}
+
+export type ManagedBillingMeter = {
+  id: string
+  unitId: string
+  serial: string
+  latestReading: number | null
 }
 
 export type ManagedBillingService = {
@@ -15,6 +25,8 @@ export type ManagedBillingService = {
   applicability: ManagedBillingApplicability
   isActive: boolean
   currentRate: number | null
+  rateEffectiveFrom: string | null
+  meters: ManagedBillingMeter[]
   meterCount: number
   unitCount: number
   meteredUnitIds: string[]
@@ -58,11 +70,6 @@ type ErrorLike = {
   code?: unknown
   details?: unknown
   hint?: unknown
-}
-
-function numberValue(value: unknown) {
-  const parsed = Number(value ?? 0)
-  return Number.isFinite(parsed) ? parsed : 0
 }
 
 function createMeterSerialNumber(
@@ -138,120 +145,68 @@ export async function fetchBillingServicesManagerData(
   propertyId: string,
   effectiveDate: string,
 ): Promise<BillingServicesManagerData> {
-  const [servicesResult, unitsResult] = await Promise.all([
-    supabase
-      .from('billing_services')
-      .select('id, name, billing_method, applicability, is_active')
-      .eq('property_id', propertyId)
-      .order('name'),
-
-    supabase
-      .from('units')
-      .select('id, name')
-      .eq('property_id', propertyId)
-      .is('deleted_at', null)
-      .order('name'),
+  const [services, structure] = await Promise.all([
+    readPages<{id:string;name:string;billing_method:ManagedBillingMethod;applicability:ManagedBillingApplicability;is_active:boolean}>((from,to) =>
+      supabase.from('billing_services').select('id, name, billing_method, applicability, is_active')
+        .eq('property_id',propertyId).order('name').order('id').range(from,to)),
+    fetchPropertyStructure(propertyId),
   ])
-
-  if (servicesResult.error) {
-    logServiceError('load billing services', servicesResult.error, { propertyId })
-    throw servicesResult.error
-  }
-
-  if (unitsResult.error) {
-    logServiceError('load billing units', unitsResult.error, { propertyId })
-    throw unitsResult.error
-  }
-
-  const services = servicesResult.data ?? []
-  const units = (unitsResult.data ?? []) as ManagedBillingUnit[]
-  const serviceIds = services.map(service => service.id)
-
-  let rates: Array<{
-    service_id: string
-    rate: number | string
-    effective_from: string
-    effective_to: string | null
-  }> = []
-
-  let meters: Array<{
-    id: string
-    unit_id: string
-    service_id: string
-    status: string
-  }> = []
-
-  if (serviceIds.length > 0) {
-    const [ratesResult, metersResult] = await Promise.all([
-      supabase
-        .from('billing_service_rates')
-        .select('service_id, rate, effective_from, effective_to')
-        .in('service_id', serviceIds),
-
-      supabase
-        .from('meters')
-        .select('id, unit_id, service_id, status')
-        .in('service_id', serviceIds),
+  const floors = new Map(structure.floors.map(f => [f.id,f]))
+  const buildings = new Map(structure.buildings.map(b => [b.id,b]))
+  const units: ManagedBillingUnit[] = structure.units.map(unit => {
+    const floor = floors.get(unit.floor_id)
+    return {id:unit.id,name:unit.name,buildingName:buildings.get(floor?.building_id??'')?.name??'',floorName:floor?.name??''}
+  })
+  const unitIds = new Set(units.map(unit=>unit.id))
+  type Rate = {service_id:string;rate:number|string;effective_from:string;effective_to:string|null}
+  type Meter = {id:string;unit_id:string;service_id:string;serial_number:string;status:string;
+    meter_readings:{value:number|string;reading_date:string;recorded_at:string;id:string}[]}
+  const rates:Rate[]=[]
+  const meters:Meter[]=[]
+  // Bound the IN filters and page results. Embedded readings return at most the
+  // latest active reading for each meter, never an entire historical ledger.
+  for(let i=0;i<services.length;i+=80){
+    const ids=services.slice(i,i+80).map(s=>s.id)
+    const [nextRates,nextMeters]=await Promise.all([
+      readPages<Rate>((from,to)=>supabase.from('billing_service_rates')
+        .select('service_id, rate, effective_from, effective_to').in('service_id',ids)
+        .order('service_id').order('effective_from').range(from,to)),
+      readPages<Meter>((from,to)=>supabase.from('meters')
+        .select('id, unit_id, service_id, serial_number, status, meter_readings(id, value, reading_date, recorded_at)')
+        .in('service_id',ids).eq('status','active').eq('meter_readings.status','active')
+        .order('id').order('reading_date',{referencedTable:'meter_readings',ascending:false})
+        .order('recorded_at',{referencedTable:'meter_readings',ascending:false})
+        .order('id',{referencedTable:'meter_readings',ascending:false})
+        .limit(1,{referencedTable:'meter_readings'}).range(from,to))
     ])
-
-    if (ratesResult.error) {
-      logServiceError('load billing service rates', ratesResult.error, {
-        propertyId,
-        serviceIds,
-      })
-      throw ratesResult.error
-    }
-
-    if (metersResult.error) {
-      logServiceError('load billing service meters', metersResult.error, {
-        propertyId,
-        serviceIds,
-      })
-      throw metersResult.error
-    }
-
-    rates = ratesResult.data ?? []
-    meters = metersResult.data ?? []
+    rates.push(...nextRates)
+    meters.push(...nextMeters.filter(m=>unitIds.has(m.unit_id)))
   }
 
-  return {
-    units,
-    services: services.map(service => {
-      const applicableRates = rates
-        .filter(
-          rate =>
-            rate.service_id === service.id &&
-            rateApplies(
-              rate.effective_from,
-              rate.effective_to,
-              effectiveDate,
-            ),
-        )
-        .sort((a, b) => b.effective_from.localeCompare(a.effective_from))
+  return {units,services:services.map(service=>{
+    const applicable=rates.filter(rate=>rate.service_id===service.id&&rateApplies(rate.effective_from,rate.effective_to,effectiveDate))
+      .sort((a,b)=>b.effective_from.localeCompare(a.effective_from))[0]
+    const activeMeters=meters.filter(m=>m.service_id===service.id)
+    const configured=[...new Set(activeMeters.map(m=>m.unit_id))]
+    const finite=(value:unknown)=>value===null||value===undefined||value===''?null:Number.isFinite(Number(value))?Number(value):null
+    return {
+      id:service.id,name:service.name,billingMethod:service.billing_method,applicability:service.applicability,isActive:service.is_active===true,
+      currentRate:finite(applicable?.rate),rateEffectiveFrom:applicable?.effective_from??null,
+      meterCount:configured.length,unitCount:units.length,meteredUnitIds:configured,
+      meters:activeMeters.map(m=>({id:m.id,unitId:m.unit_id,serial:m.serial_number,latestReading:finite(m.meter_readings?.[0]?.value)}))
+    }
+  })}
+}
 
-      const activeMeters = meters.filter(
-        meter =>
-          meter.service_id === service.id &&
-          meter.status === 'active',
-      )
-
-      return {
-        id: service.id,
-        name: service.name,
-        billingMethod: service.billing_method as ManagedBillingMethod,
-        applicability: service.applicability as ManagedBillingApplicability,
-        isActive: service.is_active === true,
-        currentRate:
-          applicableRates.length > 0
-            ? numberValue(applicableRates[0].rate)
-            : null,
-        meterCount: activeMeters.length,
-        unitCount: units.length,
-        meteredUnitIds: [
-          ...new Set(activeMeters.map(meter => meter.unit_id)),
-        ],
-      }
-    }),
+// Stable page order is supplied by each query; a short page completes the list.
+async function readPages<T>(query:(from:number,to:number)=>PromiseLike<{data:unknown;error:unknown}>):Promise<T[]>{
+  const rows:T[]=[]
+  for(let from=0;;from+=200){
+    const {data,error}=await query(from,from+199)
+    if(error)throw error
+    const page=(data??[]) as T[]
+    rows.push(...page)
+    if(page.length<200)return rows
   }
 }
 
@@ -318,7 +273,8 @@ async function ensureUsageMetersAndOpeningReadings(
   effectiveFrom: string,
   openingReadings: OpeningReadingInput[],
 ) {
-  if (openingReadings.length === 0) return
+  const none={metersCreated:0,nonZeroOpenings:0}
+  if (openingReadings.length === 0) return none
 
   const userId = await getCurrentUserId()
   const unitIds = openingReadings.map(item => item.unitId)
@@ -346,7 +302,7 @@ async function ensureUsageMetersAndOpeningReadings(
     item => !existingUnitIds.has(item.unitId),
   )
 
-  if (missingRows.length === 0) return
+  if (missingRows.length === 0) return none
 
   const { data: createdMeters, error: meterError } = await supabase
     .from('meters')
@@ -376,6 +332,11 @@ async function ensureUsageMetersAndOpeningReadings(
   const readingMap = new Map(
     missingRows.map(item => [item.unitId, item.value]),
   )
+  if(!createdMeters || createdMeters.length!==missingRows.length ||
+    new Set(createdMeters.map(m=>m.unit_id)).size!==missingRows.length ||
+    createdMeters.some(m=>!readingMap.has(m.unit_id))){
+    throw new Error('Could not confirm the new meter records. Reload before attempting another save.')
+  }
 
   const recordedAt = new Date().toISOString()
 
@@ -400,6 +361,7 @@ async function ensureUsageMetersAndOpeningReadings(
     })
     throw readingError
   }
+  return {metersCreated:createdMeters.length, nonZeroOpenings:createdMeters.filter(m=>readingMap.get(m.unit_id)!==0).length}
 }
 
 export async function createBillingServiceConfiguration(
@@ -428,11 +390,12 @@ export async function createBillingServiceConfiguration(
     throw serviceError
   }
 
+  let meterResult={metersCreated:0,nonZeroOpenings:0}
   try {
     await saveRate(service.id, input.rate, input.effectiveFrom)
 
     if (input.billingMethod === 'usage') {
-      await ensureUsageMetersAndOpeningReadings(
+      meterResult=await ensureUsageMetersAndOpeningReadings(
         service.id,
         input.effectiveFrom,
         input.openingReadings ?? [],
@@ -452,7 +415,7 @@ export async function createBillingServiceConfiguration(
     billingMethod: input.billingMethod,
   })
 
-  return service.id
+  return {serviceId:service.id,...meterResult}
 }
 
 export async function updateBillingServiceConfiguration(
@@ -486,8 +449,9 @@ export async function updateBillingServiceConfiguration(
     input.effectiveFrom,
   )
 
+  let meterResult={metersCreated:0,nonZeroOpenings:0}
   if (input.billingMethod === 'usage') {
-    await ensureUsageMetersAndOpeningReadings(
+    meterResult=await ensureUsageMetersAndOpeningReadings(
       input.serviceId,
       input.effectiveFrom,
       input.openingReadings ?? [],
@@ -499,4 +463,6 @@ export async function updateBillingServiceConfiguration(
     propertyId: input.propertyId,
     billingMethod: input.billingMethod,
   })
+  return {serviceId:input.serviceId,...meterResult}
 }
+
