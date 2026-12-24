@@ -22,6 +22,7 @@ import {
 import { CreationGate, WorkspaceAccessProvider } from './lib/WorkspaceAccess'
 import { supabase } from './lib/supabase'
 
+import WorkspaceRecovery from './components/WorkspaceRecovery'
 import DwellioShell
   from './layouts/DwellioShell'
 import ManagedTenantGate from './features/tenant/ManagedTenantGate'
@@ -84,6 +85,8 @@ function LandlordApp() {
   const [loading, setLoading] =
     useState(true)
 
+  const [contextError, setContextError] = useState(false)
+
   const [hasOrganization, setHasOrganization] =
     useState(false)
 
@@ -101,6 +104,7 @@ function LandlordApp() {
   async function loadContext(currentUser: User) {
     const requestId = ++contextRequestId.current
     setLoading(true)
+    setContextError(false)
 
     try {
       const membershipResult = await supabase
@@ -110,12 +114,13 @@ function LandlordApp() {
         .eq('status', 'active')
         .in('role', ['owner','admin','manager','staff'])
         .limit(1)
+        .abortSignal(AbortSignal.timeout(15000))
         .maybeSingle()
 
       if (requestId !== contextRequestId.current) return
 
       if (membershipResult.error) {
-        console.error('[Auth] Organization membership lookup failed:', membershipResult.error)
+        throw membershipResult.error
       }
 
       const membership = membershipResult.data
@@ -123,6 +128,7 @@ function LandlordApp() {
         ? membership.organizations[0]
         : membership?.organizations
 
+      if (membership && (!organization || !membership.organization_id)) throw new Error('Incomplete organization membership response')
       setHasOrganization(Boolean(membership))
       setOrganizationId(membership?.organization_id ?? null)
       setSetupCompleted(organization?.setup_completed === true)
@@ -130,6 +136,7 @@ function LandlordApp() {
     } catch (caught) {
       if (requestId !== contextRequestId.current) return
       console.error('[Auth] Could not load landlord account context:', caught)
+      setContextError(true)
       setHasOrganization(false)
       setOrganizationId(null)
       setSetupCompleted(false)
@@ -159,6 +166,7 @@ function LandlordApp() {
       } else {
         contextRequestId.current += 1
         setLoading(false)
+        setContextError(false)
         setHasOrganization(false)
         setSetupCompleted(false)
         setOrganizationId(null)
@@ -230,6 +238,8 @@ function LandlordApp() {
     </Suspense>
   )
   if (window.location.pathname === '/ops/payment-destinations') return <PaymentOperationsPage />
+
+  if (contextError) return <WorkspaceRecovery standalone retry={() => void loadContext(user)} signOut={() => void switchAccount()}/>
 
   if (
     !hasOrganization ||

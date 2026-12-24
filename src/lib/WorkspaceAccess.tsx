@@ -1,6 +1,7 @@
 import {createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode} from 'react'
 import {Link, Navigate, useLocation} from 'react-router-dom'
 import {supabase} from './supabase'
+import WorkspaceRecovery from '../components/WorkspaceRecovery'
 
 type Decision = {
   organization_id: string
@@ -47,8 +48,8 @@ export function WorkspaceAccessProvider({organizationId,children}:{organizationI
 }
 
 export function CreationGate({children}:{children:ReactNode}){
-  const {canCreate,decision,failed}=useWorkspaceAccess()
-  if(!decision&&!failed)return <div role="status" className="center-screen">Checking workspace access…</div>
+  const {canCreate,decision,failed,refresh}=useWorkspaceAccess()
+  if(!decision)return <WorkspaceRecovery standalone loading={!failed} retry={refresh} signOut={()=>void supabase.auth.signOut({scope:'local'})}/>
   return canCreate?<>{children}</>:<Navigate replace to="/tenants"/>
 }
 
@@ -61,12 +62,12 @@ export function AccessMessage({decision,failed,refresh}:Access){
   if(!failed&&decision?.state!=='grace'&&decision?.state!=='limited')return null
   const grace=decision?.state==='grace'
   const date=grace?new Intl.DateTimeFormat('en-KE',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(decision.pause_on+'T00:00:00Z')):''
-  return <aside className="mx-4 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-950 sm:mx-8" role="status">
+  return <aside className="workspace-access-notice" role="status">
     {failed?<>Workspace access could not be checked. <button type="button" className="font-bold underline" onClick={refresh}>Try again</button></>:<>
-      <strong>{grace?'Subscription grace period':'New records paused'}</strong>
+      <strong>{grace?'Subscription grace period':'Creation paused'}</strong>
       <p>{grace?'New records will pause at 00:00 Nairobi time on '+date+' unless payment is confirmed.':'Adding properties, units, tenants, leases and billing cycles requires a paid subscription. Existing records and rent payments remain available.'}</p>
       {decision?.can_manage
-        ?pathname!=='/settings/subscription'&&<Link className="font-bold underline" to="/settings/subscription">Review subscription</Link>
+        ?pathname!=='/settings/subscription'&&<Link className="font-bold underline" to="/settings/subscription">Manage subscription</Link>
         :<span>Ask an owner or admin to review the subscription.</span>}
     </>}
   </aside>

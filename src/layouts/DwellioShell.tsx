@@ -4,6 +4,8 @@ import type { User } from '@supabase/supabase-js'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import mark from '../assets/dwellio-mark.svg'
+import WorkspaceIcon from '../components/WorkspaceIcon'
+import WorkspaceRecovery from '../components/WorkspaceRecovery'
 import PageSkeleton from '../components/loading/PageSkeleton'
 
 type Props = { user: User; organizationId: string }
@@ -18,11 +20,17 @@ const navItems = [
 ] as const
 
 export default function DwellioShell({user, organizationId}: Props) {
-  const {decision} = useWorkspaceAccess()
+  const {decision, failed, refresh} = useWorkspaceAccess()
   const navigate = useNavigate()
   const location = useLocation()
   const [organizationName, setOrganizationName] = useState('Your organization')
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [now, setNow] = useState(()=>new Date())
+  useEffect(()=>{
+    const timer=window.setInterval(()=>setNow(new Date()),60000)
+    return ()=>window.clearInterval(timer)
+  },[])
+  const timeLabel=new Intl.DateTimeFormat('en-KE',{timeZone:'Africa/Nairobi',weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h12'}).format(now)+' EAT'
 
   const activeNav = location.pathname.startsWith('/settings/subscription') ? 'Subscription'
     : location.pathname.startsWith('/settings/usage') ? 'Dwellio usage'
@@ -87,21 +95,21 @@ export default function DwellioShell({user, organizationId}: Props) {
 
         <nav className="main-nav" aria-label="Main navigation">
           {navItems.filter(item => item.href !== '/expenses' || decision?.can_manage).map(item => (
-            <button type="button" key={item.label}
+            <div className="workspace-nav-group" key={item.label}>{item.href === '/settings/usage' && <div className="workspace-label workspace-admin-label">ADMINISTRATION</div>}<button type="button"
               className={`nav-item ${activeNav === item.label ? 'active' : ''}`}
               aria-current={activeNav === item.label ? "page" : undefined}
               onClick={() => go(item.href)}>
-              <span aria-hidden="true" className="material-symbols-outlined nav-icon">{item.icon}</span>
+              <WorkspaceIcon name={item.icon} className="nav-icon"/>
               <span>{item.label}</span>
               {activeNav === item.label && <span className="nav-live"/>}
-            </button>
+            </button></div>
           ))}
         </nav>
 
         <div className="sidebar-bottom">
           <button className={`nav-item ${activeNav === 'Payment Settings'?'active':''}`}
             type="button" aria-current={activeNav === "Payment Settings" ? "page" : undefined} onClick={() => go('/settings/payments')}>
-            <span aria-hidden="true" className="material-symbols-outlined nav-icon">payments</span><span>Payment Settings</span>
+            <WorkspaceIcon name="payments" className="nav-icon"/><span>Payment Settings</span>
           </button>
           <button type="button" className="profile-mini"
             onClick={() => void supabase.auth.signOut()}>
@@ -116,22 +124,23 @@ export default function DwellioShell({user, organizationId}: Props) {
         <header className="topbar">
           <button className="mobile-menu-toggle" type="button"
             aria-label="Open navigation" aria-expanded={mobileOpen}
-            aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><span className="material-symbols-outlined" aria-hidden="true">menu</span> Menu</button>
+            aria-controls="workspace-navigation" onClick={() => setMobileOpen(true)}><WorkspaceIcon name="menu"/> Menu</button>
           <div className="meridian-breadcrumb">
-            <span className="meridian-mobile-word">dwellio<span>.</span></span>
+            <span className="meridian-mobile-word"><img src={mark} alt=""/>dwellio<span>.</span></span>
             <span className="workspace-word">Workspace</span><span className="breadcrumb-slash">/</span>
             <strong>{organizationName}</strong><span className="breadcrumb-slash">/</span><span className="workspace-word">{activeNav}</span>
           </div>
-          <div className="topbar-right"><span className="meridian-name">{firstName}</span>
+          <div className="topbar-right"><span className="workspace-clock">{timeLabel}</span><span className="meridian-name">{firstName}</span>
             <div className="topbar-avatar" aria-label={`Signed in as ${firstName}`}>
               {firstName[0]?.toUpperCase() ?? 'D'}
             </div>
           </div>
         </header>
+        {!decision?<WorkspaceRecovery loading={!failed} retry={refresh} signOut={()=>void supabase.auth.signOut({scope:'local'})}/>:<>
         <WorkspaceNotice/>
         <Suspense fallback={<PageSkeleton variant={activeNav === 'Billing' ? 'billing' : 'dashboard'}/>}>
           <Outlet/>
-        </Suspense>
+        </Suspense></>}
       </main>
     </div>
   )

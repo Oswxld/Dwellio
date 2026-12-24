@@ -56,4 +56,7 @@ export type DashboardProperty = {
   address: string | null
   city: string | null
   county: string | null
+  status: 'active' | 'inactive' | 'under_maintenance'
 }
+
+export type DashboardInventory = { buildings: number; units: number; occupied: number }

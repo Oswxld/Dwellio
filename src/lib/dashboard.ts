@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 import { paymentSettings } from './paymentSettings'
-import type { DashboardProperty, DashboardSummary } from '../types/dashboard'
+import type { DashboardProperty, DashboardSummary, DashboardInventory } from '../types/dashboard'
 
 export async function getDashboardSummary(organizationId: string): Promise<DashboardSummary> {
   const { data, error } = await supabase.rpc('get_landlord_dashboard_summary', {
@@ -26,7 +26,7 @@ export async function getDashboardMoveOutCount(organizationId: string): Promise<
 export async function getDashboardProperties(organizationId: string): Promise<DashboardProperty[]> {
   const { data, error } = await supabase
     .from('properties')
-    .select('id, name, address, city, county')
+    .select('id, name, address, city, county, status')
     .eq('organization_id', organizationId)
     .neq('status', 'deleted')
     .is('deleted_at', null)
@@ -34,6 +34,39 @@ export async function getDashboardProperties(organizationId: string): Promise<Da
 
   if (error) throw error
   return (data ?? []) as DashboardProperty[]
+}
+
+
+/** Exact counts for the selected, RLS-scoped property, not truncated inventory rows. */
+export async function getDashboardInventory(propertyId: string): Promise<DashboardInventory> {
+  const unitCount = (occupiedOnly: boolean) => {
+    const query = supabase.from('units')
+      .select('id, floors!inner(deleted_at, buildings!inner(property_id, deleted_at))', {head: true, count: 'exact'})
+      .eq('floors.buildings.property_id', propertyId)
+      .is('floors.deleted_at', null).is('floors.buildings.deleted_at', null)
+      .is('deleted_at', null).neq('status', 'deleted')
+    return occupiedOnly ? query.eq('status', 'occupied') : query
+  }
+  const results = await Promise.all([
+    supabase.from('buildings').select('id', {head: true, count: 'exact'})
+      .eq('property_id', propertyId).is('deleted_at', null),
+    unitCount(false), unitCount(true),
+  ])
+  if (results.some(r => r.error || r.count === null)) throw new Error('Property inventory unavailable')
+  const counts={buildings: results[0].count!, units: results[1].count!, occupied: results[2].count!}
+  if(counts.occupied>counts.units)throw new Error('Property inventory changed during report loading')
+  return counts
+}
+
+/** Uses the ordinary authenticated insert and existing RLS/subscription guards. */
+export async function createDashboardProperty(organizationId: string, name: string, address: string) {
+  const clean = name.trim()
+  if (!clean || clean.length > 150) throw new Error('Enter a property name of 1–150 characters.')
+  const {data, error} = await supabase.from('properties').insert({
+    organization_id: organizationId, name: clean, address: address.trim() || null,
+  }).select('id').single()
+  if (error || !data?.id) throw error ?? new Error('Could not confirm property creation.')
+  return data.id as string
 }
 
 
