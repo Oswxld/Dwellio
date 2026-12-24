@@ -43,10 +43,10 @@ export function ResidentUnavailable({organizationName,onRetry}:{organizationName
   </div>
 }
 
-export function ResidentHeader({profile,lease,former,tab,onEdit,onTab}:{profile:TenantProfile;lease:TenantLease|null;former:boolean;tab:ResidentTab;onEdit:()=>void;onTab:(tab:ResidentTab)=>void}) {
+export function ResidentHeader({profile,lease,former,tab,onEdit,onTab,onRefresh}:{profile:TenantProfile;lease:TenantLease|null;former:boolean;tab:ResidentTab;onEdit:()=>void;onTab:(tab:ResidentTab)=>void;onRefresh?:()=>void}) {
   const values=[
     {label:'Agreed rent',value:lease?money(lease.rent_amount):'—'},
-    {label:'Outstanding',value:money(profile.balance),debt:profile.balance!==null&&profile.balance>0},
+    {label:'Outstanding',value:profile.invoices.length===0&&['pending_confirmation','pending_acceptance'].includes(lease?.status??'')&&profile.balance===0?'Not yet billed':money(profile.balance),debt:profile.balance!==null&&profile.balance>0},
     {label:'Lease ends',value:dateLabel(lease?.end_date)},
     {label:'Deposit agreed',value:lease?money(lease.deposit_amount):'—'},
   ]
@@ -59,6 +59,7 @@ export function ResidentHeader({profile,lease,former,tab,onEdit,onTab}:{profile:
             <p>{lease?<>{lease.propertyName} · {lease.buildingName} · {lease.floorName} · <UnitName name={lease.unitName}/></>:'No active unit assignment'}</p>
           </div>
         </div>
+        {tab==='invoices'&&onRefresh&&<button className="rp-button" onClick={onRefresh}><Icon name="refresh"/>Refresh</button>}
         {tab==='overview'&&<button className="rp-button rp-edit-top" onClick={onEdit}><Icon name="edit"/>Edit details</button>}
       </div>
       <dl className="rp-metrics">{values.map(m=><div key={m.label}><dt>{m.label}</dt><dd className={m.debt?'rp-debt':''}>{m.value}</dd></div>)}</dl>

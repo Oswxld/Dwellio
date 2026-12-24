@@ -5,13 +5,15 @@ import MoveOutSuite from './MoveOutSuite'
 import { residentTenancies } from '../data/tenantProfilePresentation'
 import { ResidentHeader, ResidentOverview, ResidentLeaseDetails, ResidentHistory, NoCurrentTenancy, residentTabs, type ResidentTab as Tab } from './ResidentProfileSections'
 import AccountStatementPanel from '../../finance/AccountStatementPanel'
+import type {AccountStatement} from '../../finance/statementRepository'
+import {InvoiceHistory} from './ResidentInvoiceHistory'
 import {
   decideMoveOutRequest,
-  type TenantProfile, type TenantMoveOutRequest, type TenantInvoice, type TenantRecord,
+  type TenantProfile, type TenantMoveOutRequest, type TenantRecord,
 } from '../data/tenantManagementRepository'
 import {
-  Icon, Detail, SectionHeading, Status,
-  dateLabel, money, monthLabel,
+  Icon, SectionHeading, Status,
+  dateLabel,
 } from './tenantUi'
 
 type Props = {
@@ -19,52 +21,6 @@ type Props = {
   profile: TenantProfile
   onRefresh: () => void
   onContactSaved?: (contact:Pick<TenantRecord,'full_name'|'email'|'phone'>) => void
-}
-
-function InvoiceRow({ invoice }: { invoice: TenantInvoice }) {
-  const [expanded, setExpanded] = useState(false)
-  return (
-    <article className="ts-invoice">
-      <button type="button" className="ts-invoice-trigger" aria-expanded={expanded}
-        onClick={() => setExpanded(v => !v)}>
-        <div className="ts-invoice-ident">
-          <span className="ts-invoice-icon"><Icon name="receipt_long"/></span>
-          <div><strong>{invoice.invoice_number}</strong>
-            <p>{monthLabel(invoice.billing_period_start)} · Due {dateLabel(invoice.due_date)}</p>
-          </div>
-        </div>
-        <div className="ts-invoice-amount"><strong>{money(invoice.outstanding_amount,true)}</strong><small>Recorded outstanding</small></div>
-        <Status status={invoice.status}/>
-        <Icon name={expanded ? 'expand_less' : 'expand_more'}/>
-      </button>
-      {expanded && (
-        <div className="ts-invoice-body">
-          <div className="ts-detail-grid ts-detail-grid--four">
-            <Detail label="New charges" value={money(invoice.current_charges)}/>
-            <Detail label="Balance brought forward" value={money(invoice.previous_balance)}/>
-            <Detail label="Total invoiced" value={money(invoice.total_payable)}/>
-            <Detail label="Paid amount" value={money(invoice.paid_amount)}/>
-          </div>
-          <div className="ts-source-panel">
-            <div className="ts-source-heading"><Icon name="account_tree"/><strong>Carried-forward balance origins</strong></div>
-            {invoice.carriedFrom.length > 0 ? (
-              invoice.carriedFrom.map((source,index) => (
-                <div key={index} className="ts-source-line">
-                  <span><Icon name="subdirectory_arrow_right"/> {source.invoice_number}</span>
-                  <strong>{money(source.amount)}</strong>
-                </div>
-              ))
-            ) : (
-              <p>{invoice.previous_balance > 0
-                ? 'Source invoice links are not available for this carried balance.'
-                : 'No balance carried forward for this invoice.'}</p>
-            )}
-            <p className="ts-muted-note">Carried balances originated on older invoices; they are not new charges for the current month.</p>
-          </div>
-        </div>
-      )}
-    </article>
-  )
 }
 
 export default function TenantProfileView({ organizationId, profile, onRefresh, onContactSaved }: Props) {
@@ -82,6 +38,9 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
   const [reviewing,setReviewing] = useState(false)
   const [modalError,setModalError] = useState('')
   const [success,setSuccess] = useState('')
+  const [statement,setStatement]=useState<AccountStatement|null>(null)
+  const liveSummary=tab==='invoices'&&statement?.tenant_id===profile.tenant.id&&statement.organization_id===organizationId?statement.summary:null
+  const displayProfile=liveSummary&&profile.balance!==null&&!profile.balanceIssue?{...profile,balance:liveSummary.outstanding}:profile
 
   function setTab(next:Tab) { setSearchParams({view:next}) }
   function startEdit() { setSuccess('');setEditOpen(true) }
@@ -114,22 +73,14 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
 
   return (
     <div className="rp-page">
-      <ResidentHeader profile={profile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab}/>
+      <ResidentHeader profile={displayProfile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab} onRefresh={onRefresh}/>
       {success && <div role="status" className="ts-toast-inline"><Icon name="check_circle"/>{success}<button type="button" className="ts-icon-button" aria-label="Dismiss notification" onClick={()=>setSuccess('')}><Icon name="close"/></button></div>}
       {tab === 'overview' && <ResidentOverview profile={profile} organizationId={organizationId} lease={lease} onEdit={startEdit} onReview={()=>setTab('requests')}/>}
 
       {tab === 'invoices' && (
-        <div className="ts-stack-lg">
-          <AccountStatementPanel scope={{mode:'landlord',organizationId,tenantId:profile.tenant.id}}/>
-          <section className="ts-surface ts-info-card">
-            <SectionHeading eyebrow="Invoice register" title="Historical invoices & carried balances"
-              aside={<span className="ts-counter">{profile.invoices.length} invoices</span>}/>
-            {profile.invoices.length ? <div className="ts-invoice-list">
-              {profile.invoices.map(i => <InvoiceRow key={i.id} invoice={i}/>)}
-            </div> : <div className="ts-empty-state ts-empty-state--compact">
-              <Icon name="receipt_long"/><h3>No invoices yet</h3><p>Finalized invoices will appear here when billing is completed.</p>
-            </div>}
-          </section>
+        <div className="rb-stack">
+          {profile.invoices.length>0&&<InvoiceHistory profile={profile} statementOutstanding={liveSummary?.outstanding}/>}
+          <AccountStatementPanel scope={{mode:'landlord',organizationId,tenantId:profile.tenant.id}} onSummary={setStatement} onRefresh={onRefresh}/>
         </div>
       )}
 

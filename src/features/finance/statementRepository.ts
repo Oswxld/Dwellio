@@ -19,10 +19,10 @@ export type StatementEntry = {
 }
 const summaryFields = ['invoice_count','assessed','credits','deposits','expected','allocated_net','outstanding','arrears',
   'undated_outstanding','balance_mismatch_count','cash_received','cash_reversed','cash_net','unapplied_cash'] as const
-type Summary = Record<(typeof summaryFields)[number],number>
+export type StatementSummary = Record<(typeof summaryFields)[number],number>
 export type AccountStatement = {
   tenant_id:string; organization_id:string; tenant_name:string; as_of:string; currency:'KES'
-  period_start:string|null; limit:number; offset:number; activity_count:number; summary:Summary; entries:StatementEntry[]
+  period_start:string|null; limit:number; offset:number; activity_count:number; summary:StatementSummary; entries:StatementEntry[]
 }
 export type StatementScope =
   | {mode:'tenant';organizationId:string;tenantId:string}
@@ -42,8 +42,8 @@ function validEntry(e:StatementEntry):boolean{
  if(e.kind==='reversal')return text(d.original_payment_id)&&nullable(d.original_receipt)
  return true
 }
-export async function fetchAccountStatement(scope:StatementScope,month:string|null,offset:number):Promise<AccountStatement>{
- const limit=25
+export async function fetchAccountStatement(scope:StatementScope,month:string|null,offset:number,limit=25):Promise<AccountStatement>{
+ if(!Number.isInteger(limit)||limit<1||limit>50)throw new Error('Invalid statement page size.')
  const period=month?month+'-01':null
  const args={month:period,limit,offset}
  const result=scope.mode==='tenant'

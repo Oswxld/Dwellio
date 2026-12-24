@@ -17,12 +17,12 @@ export default function StatementExport({scope,statement,month}:{
    const entries:StatementEntry[]=[]
    const seen=new Set<string>()
    const changed='The account changed or a page is incomplete. Refresh before exporting.'
-   if(statement.activity_count>100025)throw Error('Choose an activity month to export this account.')
+   if(statement.activity_count>100000+statement.limit)throw Error('Choose an activity month to export this account.')
    // Re-read from page one when multiple pages are needed. A partial file
    // would make the on-screen balance hard to reconcile.
    while(entries.length<statement.activity_count){
     const page=statement.activity_count<=statement.limit&&statement.offset===0
-     ?statement:await fetchAccountStatement(scope,month||null,entries.length)
+     ?statement:await fetchAccountStatement(scope,month||null,entries.length,statement.limit)
     if(token!==generation.current)return
     if(page.activity_count!==statement.activity_count||page.as_of!==statement.as_of||
      JSON.stringify(page.summary)!==JSON.stringify(statement.summary)||
@@ -45,7 +45,7 @@ export default function StatementExport({scope,statement,month}:{
  }
  return <div>
   <button type="button" className="as-button" disabled={busy||!statement.activity_count} onClick={()=>void save()}>
-   {busy?'Preparing CSV…':'Activity CSV'}
+   {busy?'Preparing CSV…':month?'Activity CSV ('+new Date(month+'-01T12:00:00Z').toLocaleDateString('en-KE',{month:'short',year:'numeric',timeZone:'Africa/Nairobi'})+')':'Activity CSV'}
   </button>
   {error&&<p role="alert" className="as-warning">{error}</p>}
  </div>

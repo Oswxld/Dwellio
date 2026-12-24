@@ -51,7 +51,9 @@ export type TenantInvoice = {
   outstanding_amount: number
   status: string
   due_date: string | null
-  carriedFrom: Array<{ invoice_number: string; amount: number }>
+  issued_at?: string | null
+  carriedFrom: CarriedInvoiceSource[]
+  chargeLines?: {description:string;amount:number}[]
 }
 
 export type TenantMoveOutRequest = {
@@ -102,6 +104,8 @@ function chunks<T>(items: T[], size = 85): T[][] {
   return batches
 }
 
+export type CarriedInvoiceSource = { invoice_number: string; amount: number; source_invoice_id?: string; informational?: boolean }
+
 type RawInvoice = {
   id: string
   lease_id: string
@@ -117,20 +121,22 @@ type RawInvoice = {
   outstanding_amount: number | string
   status: string
   due_date: string | null
+  issued_at?: string | null
 }
 
-type Line = { id: string; invoice_id: string; is_receivable: boolean }
+type Line = { id: string; invoice_id: string; is_receivable: boolean; line_type?:string;description?:string;amount?:number|string }
 type Source = { invoice_line_id: string; source_invoice_id: string; amount: number | string }
 
 type BalanceResult = { amount: number | null; issue: string | null }
 type LedgerTotals = {
   results: Map<string, BalanceResult>
-  sourcesByInvoice: Map<string, Array<{ invoice_number: string; amount: number }>>
+  sourcesByInvoice: Map<string, CarriedInvoiceSource[]>
+  chargesByInvoice: Map<string, {description:string;amount:number}[]>
 }
 
 async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerTotals> {
   const results = new Map<string, BalanceResult>()
-  const sourcesByInvoice = new Map<string, Array<{ invoice_number: string; amount: number }>>()
+  const sourcesByInvoice = new Map<string, CarriedInvoiceSource[]>()
   const active = rawInvoices.filter(invoice => invoice.status !== 'void')
   const invoiceById = new Map(active.map(invoice => [invoice.id, invoice]))
   const invoiceIds = active.map(invoice => invoice.id)
@@ -141,7 +147,7 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
   for (const batch of chunks(invoiceIds)) {
     const { data, error } = await supabase
       .from('invoice_lines')
-      .select('id, invoice_id, is_receivable')
+      .select('id, invoice_id, is_receivable, line_type, description, amount')
       .in('invoice_id', batch)
     if (error) throw error
     lines.push(...((data ?? []) as Line[]))
@@ -158,6 +164,11 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
   }
 
   const lineById = new Map(lines.map(line => [line.id, line]))
+  const chargesByInvoice=new Map<string,{description:string;amount:number}[]>()
+  for(const line of lines){
+    if(!line.is_receivable || !line.line_type || ['carried_forward','deposit_deduction','credit'].includes(line.line_type) || !line.description || line.amount==null || !Number.isFinite(Number(line.amount)))continue
+    const list=chargesByInvoice.get(line.invoice_id)??[];list.push({description:line.description,amount:Number(line.amount)});chargesByInvoice.set(line.invoice_id,list)
+  }
   const rolledByInvoice = new Map<string, number>()
   const duplicatedByTenant = new Map<string, number>()
   const problematicTenants = new Set<string>()
@@ -171,16 +182,15 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
 
     const amount = numberValue(source.amount)
     if (source.source_invoice_id === destination.id ||
-        amount <= 0 || (origin && origin.tenant_id !== destination.tenant_id)) {
+        amount <= 0 || !origin || origin.tenant_id !== destination.tenant_id) {
       problematicTenants.add(destination.tenant_id)
       continue
     }
 
     rolledByInvoice.set(destination.id, (rolledByInvoice.get(destination.id) ?? 0) + amount)
-    const originNumber = rawInvoices.find(invoice => invoice.id === source.source_invoice_id)?.invoice_number
-      ?? 'Source invoice'
+    const originNumber = origin?.invoice_number ?? 'Source invoice unavailable'
     const list = sourcesByInvoice.get(destination.id) ?? []
-    list.push({ invoice_number: originNumber, amount })
+    list.push({ invoice_number: originNumber, amount, ...(origin?{source_invoice_id:origin.id}:{}), informational:destinationLine?.is_receivable===false })
     sourcesByInvoice.set(destination.id, list)
 
     // Carry-forward lines with is_receivable=false are INFORMATIONAL,
@@ -231,7 +241,7 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
       results.set(tenantId, { amount: Math.max(net, 0), issue: null })
     }
   }
-  return { results, sourcesByInvoice }
+  return { results, sourcesByInvoice, chargesByInvoice }
 }
 
 export async function fetchTenantDirectory(organizationId: string, tenantId?: string): Promise<TenantDirectoryData> {
@@ -272,7 +282,7 @@ export async function fetchTenantDirectory(organizationId: string, tenantId?: st
   const rawInvoices: RawInvoice[] = []
   for (const batch of chunks([...tenantIds])) {
     const result = await supabase.from('invoices')
-      .select('id, lease_id, tenant_id, invoice_number, invoice_type, billing_period_start, billing_period_end, current_charges, previous_balance, total_payable, paid_amount, outstanding_amount, status, due_date')
+      .select('id, lease_id, tenant_id, invoice_number, invoice_type, billing_period_start, billing_period_end, current_charges, previous_balance, total_payable, paid_amount, outstanding_amount, status, due_date, issued_at')
       .in('tenant_id', batch)
       .order('billing_period_start', { ascending: false })
     if (result.error) throw result.error
@@ -344,11 +354,13 @@ export async function fetchTenantDirectory(organizationId: string, tenantId?: st
   // Accounting-source permissions may be narrower than tenant invoice access.
   // An unavailable ledger must not take the entire tenant directory offline.
   let balances = new Map<string, BalanceResult>()
-  let sourcesByInvoice = new Map<string, Array<{ invoice_number: string; amount: number }>>()
+  let sourcesByInvoice = new Map<string, CarriedInvoiceSource[]>()
+  let chargesByInvoice = new Map<string,{description:string;amount:number}[]>()
   try {
     const ledger = await computeLedgerBalances(rawInvoices)
     balances = ledger.results
     sourcesByInvoice = ledger.sourcesByInvoice
+    chargesByInvoice = ledger.chargesByInvoice
   } catch (cause) {
     console.error('[Tenants] Unable to verify carried balances', cause)
     for (const invoice of rawInvoices) {
@@ -376,6 +388,7 @@ export async function fetchTenantDirectory(organizationId: string, tenantId?: st
           paid_amount: numberValue(invoice.paid_amount),
           outstanding_amount: numberValue(invoice.outstanding_amount),
           carriedFrom: sourcesByInvoice.get(invoice.id) ?? [],
+          chargeLines: chargesByInvoice.get(invoice.id) ?? [],
         })),
       contacts: (contactResult.data ?? []).filter(contact => contact.tenant_id === tenant.id),
       requests: requests.filter(request => request.tenant_id === tenant.id),
