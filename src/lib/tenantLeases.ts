@@ -150,3 +150,19 @@ export function createTenantWithLease(
     lease: input.lease,
   })
 }
+
+export async function getTenantSetupOrganization(organizationId: string) {
+  const { data, error } = await supabase.from('organizations').select('name, slug').eq('id', organizationId).single()
+  if (error || !data) throw new Error('Could not load organisation details.')
+  return data as { name: string; slug: string }
+}
+
+export async function checkTenantUsername(organizationId: string, username: string): Promise<boolean> {
+  const result = await invokeManagedTenant<{ available: boolean }>({
+    action: 'admin_check_username',
+    organization_id: organizationId,
+    username: username.trim().toLowerCase(),
+  })
+  if (typeof result.available !== 'boolean') throw new Error('Username availability could not be checked.')
+  return result.available
+}

@@ -32,6 +32,11 @@ function name(value: unknown, pattern: RegExp, limit: number): string {
   if (!pattern.test(normalized)) throw new RequestError(400,"Invalid login details");
   return normalized;
 }
+function onboardingPhone(value: unknown): string {
+  if(typeof value!=="string" || value.length>40) throw new RequestError(400,"Enter a valid Kenyan mobile number");
+  try { return "+"+normalizeKenyanPhone(value.replace(/[\s()-]/g,"")); }
+  catch { throw new RequestError(400,"Enter a valid Kenyan mobile number"); }
+}
 function bearer(req: Request): string {
   const auth = req.headers.get("authorization");
   if (!auth || auth.length>4096 || !/^Bearer [^\s,]+$/i.test(auth)) throw new RequestError(401,"Authentication required");
@@ -118,6 +123,16 @@ export function createTenantHandler(deps: TenantDependencies) {
         }));
         return respond(200,{token,session});
       }
+      if(action==="admin_check_username") {
+        const actor=requiredId(await deps.getLandlordId(bearer(req)));
+        const organization=requiredId(body.organization_id);
+        const username=name(body.username,usernamePattern,64);
+        const result=asRecord(await deps.rpc("admin_username_available",{
+          p_actor_id:actor,p_organization_id:organization,p_username:username
+        }));
+        if(typeof result.available!=="boolean") throw new RequestError(503,"Username availability could not be checked");
+        return respond(200,{available:result.available});
+      }
       if(action==="admin_onboard") {
         const actor=requiredId(await deps.getLandlordId(bearer(req)));
         const organization=requiredId(body.organization_id);
@@ -126,12 +141,14 @@ export function createTenantHandler(deps: TenantDependencies) {
         requiredId(lease.unit_id);
         // Authorize before Argon2id, and repeat membership/availability checks inside the atomic RPC.
         await deps.rpc("admin_onboarding_access",{p_actor_id:actor,p_organization_id:organization});
+        const tenantPhone=onboardingPhone(tenant.phone),contactPhone=onboardingPhone(contact.phone);
+        if(tenantPhone===contactPhone) throw new RequestError(400,"Emergency contact must use a different phone number");
         const temporary=makeTemporaryPassword();
         const result=asRecord(await deps.rpc("admin_onboard_tenant",{
           p_actor_id:actor,p_organization_id:organization,p_username:username,p_password_hash:await passwords.hash(temporary),
-          p_tenant:{full_name:tenant.full_name,email:tenant.email,phone:tenant.phone,identification_type:tenant.identification_type,
+          p_tenant:{full_name:tenant.full_name,email:tenant.email,phone:tenantPhone,identification_type:tenant.identification_type,
             identification_number:tenant.identification_number,date_of_birth:tenant.date_of_birth},
-          p_emergency_contact:{full_name:contact.full_name,relationship:contact.relationship,phone:contact.phone},
+          p_emergency_contact:{full_name:contact.full_name,relationship:contact.relationship,phone:contactPhone},
           p_lease:{unit_id:lease.unit_id,start_date:lease.start_date,end_date:lease.end_date,rent_amount:lease.rent_amount,
             deposit_amount:lease.deposit_amount,due_day:lease.due_day,grace_period_days:lease.grace_period_days,
             billing_frequency:lease.billing_frequency,notes:lease.notes}

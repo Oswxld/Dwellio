@@ -53,10 +53,12 @@ try{
    assert.deepEqual(await q('select * from public.profiles order by id'),profiles);
    assert.deepEqual(await q('select * from auth.users order by id'),auth);
  });
+ await db.exec(read('../phase16l.sql'));
  await test('browser roles cannot use service-only onboarding or response RPCs',async()=>{
    for(const r of ['anon','authenticated']){
      await role(r);
      await reject(()=>rpc('admin_onboarding_access',[id(1),id(10)]),'42501');
+     await reject(()=>rpc('admin_username_available',[id(1),id(10),'james']),'42501');
      await reject(()=>onboard(1,10,40,'james'),'42501');
      await reject(()=>rpc('tenant_respond_lease',[token(1),id(30),'accept']),'42501');
      await reject(()=>q('select public.create_tenant_with_lease($1,$2,$3,$4)',[id(10),person,contact,lease(40)]),'42501');
@@ -67,6 +69,12 @@ try{
    await reject(()=>onboard(1,11,41,'james'),'PT403');
    await reject(()=>onboard(3,10,40,'james'),'PT403');
    await reject(()=>onboard(1,10,41,'james'),'PT404');
+ });
+ await test('username preflight permits only authorised organisation members and validates input',async()=>{
+   assert.deepEqual(await rpc('admin_username_available',[id(1),id(10),' JAMES ']),{available:true});
+   await reject(()=>rpc('admin_username_available',[id(1),id(11),'james']),'PT403');
+   await reject(()=>rpc('admin_username_available',[id(3),id(10),'james']),'PT403');
+   await reject(()=>rpc('admin_username_available',[id(1),id(10),'!bad']),'22023');
  });
  await test('managed tenant with no email creates tenant, emergency contact, lease and credentials atomically',async()=>{
    A=await onboard(1,10,40,'JAMES');
@@ -80,6 +88,17 @@ try{
    const cred=await one('select username,must_change_password,password_hash from dwellio_private.tenant_credentials where tenant_id=$1',[A.tenant_id]);
    assert.deepEqual(cred,{username:'james',must_change_password:true,password_hash:hash});
    assert.equal((await one('select actor_id from public.lease_events where lease_id=$1',[A.lease_id])).actor_id,id(1));
+   await role('service_role');
+ });
+ await test('username preflight detects reserved credentials only within their organisation',async()=>{
+   assert.deepEqual(await rpc('admin_username_available',[id(1),id(10),'JAMES']),{available:false});
+   assert.deepEqual(await rpc('admin_username_available',[id(2),id(11),'james']),{available:true});
+   await role('postgres');
+   await run('update dwellio_private.tenant_credentials set is_active=false where tenant_id=$1',[A.tenant_id]);
+   await role('service_role');
+   assert.deepEqual(await rpc('admin_username_available',[id(1),id(10),'james']),{available:false});
+   await role('postgres');
+   await run('update dwellio_private.tenant_credentials set is_active=true where tenant_id=$1',[A.tenant_id]);
    await role('service_role');
  });
  await test('matching Auth email remains contact-only; same username across organizations is allowed',async()=>{
@@ -148,3 +167,4 @@ try{
  });
  console.log('TOTAL',passed,'PASSED');
 }catch(e){console.error('FAIL',e.message,e.code,e.detail,e.where);process.exitCode=1;}finally{await db.close()}
+

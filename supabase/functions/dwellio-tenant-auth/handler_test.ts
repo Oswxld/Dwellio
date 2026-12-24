@@ -26,6 +26,10 @@ function fixture(checkoutMode:"test"|"live"|null=null,enabled=true){
       calls.push({name,payload});
       if(name==="begin_login")return deny?{allowed:false,retry_after_seconds:900}:{allowed:true,credential:notKnown?null:{tenant_id:tenant,organization_id:org,password_hash:stored,credential_version:version}};
       if(["issue_session","session","rotate_session"].includes(name))return {...session,password_hash:"DO_NOT_LEAK",credential_version:version};
+      if(name==="admin_username_available") {
+        if(deny) throw new RequestError(403,"Access denied");
+        return {available:payload.p_username!=="james",password_hash:"DO_NOT_LEAK"};
+      }
       if(name==="admin_onboarding_access") {
         if(deny) throw new RequestError(403,"Access denied");
         return {organization_code:"fixture-10"};
@@ -233,4 +237,32 @@ Deno.test("managed tenant statement never takes tenant identity from JSON and fo
   const r=await handler(req(body,token));equal(r.status,200);equal((await r.json()).statement.tenant_id,tenant);
   equal(calls,[{name:"tenant_statement",payload:{p_token_hash:await tokenDigest(token),p_month:"2026-12-01",p_limit:25,p_offset:25}}]);
   ok(!JSON.stringify(calls).includes(token));
+});
+
+Deno.test("username availability uses verified actor, normalises username and returns only boolean",async()=>{
+  const f=fixture();
+  const body={action:"admin_check_username",organization_id:org,username:" JAMES ",actor_id:"forged"};
+  const r=await f.handler(req(body,"valid.landlord.jwt"));
+  equal(r.status,200);equal(await r.json(),{available:false});
+  equal(f.calls,[{name:"admin_username_available",payload:{p_actor_id:owner,p_organization_id:org,p_username:"james"}}]);
+  const free=await f.handler(req({...body,username:"newname"},"valid.landlord.jwt"));
+  equal(await free.json(),{available:true});
+});
+Deno.test("username availability rejects anonymous, tenant, malformed and unauthorized requests",async()=>{
+  const f=fixture(),body={action:"admin_check_username",organization_id:org,username:"james"};
+  equal((await f.handler(req(body))).status,401);
+  equal((await f.handler(req(body,issueToken()))).status,401);
+  equal((await f.handler(req({...body,username:"!bad"},"valid.landlord.jwt"))).status,400);
+  equal(f.calls.length,0);
+  f.setDenied(true);
+  equal((await f.handler(req(body,"valid.landlord.jwt"))).status,403);
+});
+
+Deno.test("managed onboarding validates Kenyan phone and distinct emergency contact before creating",async()=>{
+  const f=fixture();
+  const invalid=await f.handler(req({...onboarding,tenant:{...onboarding.tenant,phone:"123"}},"valid.landlord.jwt"));
+  equal(invalid.status,400);
+  const duplicate=await f.handler(req({...onboarding,emergency_contact:{...onboarding.emergency_contact,phone:"+254 700 000 000"}},"valid.landlord.jwt"));
+  equal(duplicate.status,400);
+  ok(f.calls.every(call=>call.name==="admin_onboarding_access"));
 });
