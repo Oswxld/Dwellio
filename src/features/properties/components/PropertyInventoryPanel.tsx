@@ -1,422 +1,167 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useWorkspaceAccess } from '../../../lib/WorkspaceAccess'
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import Icon from '../../../components/WorkspaceIcon'
 import PropertyStructureWizard from './PropertyStructureWizard'
-import { createUnits } from '../data/propertyQuickAddRepository'
-
 import UnitBillingPanel from './UnitBillingPanel'
-
-import {
-  fetchPropertyStructure,
-  type PropertyStructure,
-  type PropertyUnit,
-} from '../data/propertyStructureRepository'
-
-type Action = 'unit' | null
+import { createUnits } from '../data/propertyQuickAddRepository'
+import { fetchPropertyStructure, type PropertyStructure, type PropertyUnit } from '../data/propertyStructureRepository'
+import { fetchPropertyResidents, fetchResidentMonthStatus, currentBillingMonth, type PropertyResidentIndex } from '../data/propertyResidentRepository'
+import type { OrganizationProperty } from '../data/propertiesRepository'
+import { SearchField, StateCard, UnitStatus, unitStates, type UnitState } from './propertyUi'
 
 type Props = {
-  propertyId: string
-  initialData: PropertyStructure
-  onUnitAdded: () => Promise<void>
+  propertyId: string; organizationId: string; propertyStatus: OrganizationProperty['status']
+  initialData: PropertyStructure; onStructureChanged: (data: PropertyStructure) => void
   initialAction?: 'building' | 'floor' | 'unit'
 }
+type Draft = {name:string; rent:string}
+const blank = ():Draft => ({name:'',rent:''})
+const money = (n:number) => 'KSh '+Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2})
 
-const stateOrder = [
-  { key: 'occupied', label: 'Occupied', dot: 'occupied' },
-  { key: 'vacant', label: 'Vacant', dot: 'vacant' },
-  { key: 'reserved', label: 'Reserved', dot: 'reserved' },
-  { key: 'under_maintenance', label: 'Maintenance', dot: 'maintenance' },
-  { key: 'unavailable', label: 'Unavailable', dot: 'unavailable' },
-] as const
-
-function unitStatus(status: PropertyUnit['status']) {
-  switch (status) {
-    case 'under_maintenance': return 'Maintenance'
-    case 'unavailable': return 'Unavailable'
-    case 'reserved': return 'Reserved'
-    case 'occupied': return 'Occupied'
-    default: return 'Vacant'
-  }
-}
-
-export default function PropertyInventoryPanel({ propertyId, initialData, onUnitAdded, initialAction }: Props) {
-  const navigate = useNavigate()
-  const {canCreate} = useWorkspaceAccess()
-  const [structure, setStructure] = useState(initialData)
-  const [mode, setMode] = useState<Action>(initialAction === 'unit' ? 'unit' : null)
-  const [bundleMode, setBundleMode] = useState<'building' | 'floor' | null>(
-    initialAction === 'building' || initialAction === 'floor' ? initialAction : null,
-  )
-  const [unitName, setUnitName] = useState('')
-  const [rent, setRent] = useState('')
-  const [buildingId, setBuildingId] = useState('')
-  const [floorId, setFloorId] = useState('')
-  const [search, setSearch] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
-  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
-
-  useEffect(() => {
-    setStructure(initialData)
-    setMode(initialAction === 'unit' ? 'unit' : null)
-    setBundleMode(initialAction === 'building' || initialAction === 'floor' ? initialAction : null)
-    setError('')
-    setSuccess('')
-    setSelectedUnitId(null)
-  }, [initialData, propertyId])
-
-  function closeBundle() {
-    setBundleMode(null)
-    if (initialAction) navigate(`/properties/${propertyId}`, { replace: true })
-  }
-
-  async function bundleSaved() {
-    // The bundle was ALREADY committed atomically by Supabase. A failed
-    // client refresh must not leave the wizard open where retrying creates a
-    // second building/floor/units.
-    setSuccess('Property structure saved with its floor and all units.')
-    try {
-      const updated = await fetchPropertyStructure(propertyId)
-      setStructure(updated)
-      await onUnitAdded()
-    } catch (refreshError) {
-      console.error('[Properties] Saved structure could not be refreshed', refreshError)
-      setError('Structure was created successfully. Reload the property to refresh its unit and meter counts.')
+export default function PropertyInventoryPanel({propertyId,organizationId,propertyStatus,initialData:structure,onStructureChanged,initialAction}:Props){
+  const navigate=useNavigate()
+  const {canCreate}=useWorkspaceAccess()
+  const allowed=canCreate&&propertyStatus==='active'
+  const [search,setSearch]=useState('')
+  const [filter,setFilter]=useState<UnitState|'all'>('all')
+  const [closed,setClosed]=useState<Set<string>>(new Set())
+  const [selectedId,setSelectedId]=useState('')
+  const [meterOpen,setMeterOpen]=useState(false)
+  const [residents,setResidents]=useState<PropertyResidentIndex>({})
+  const [residentState,setResidentState]=useState<'loading'|'ready'|'error'>('loading')
+  const [residentRetry,setResidentRetry]=useState(0)
+  const [invoice,setInvoice]=useState('')
+  const [bundle,setBundle]=useState<{mode:'building'|'floor';buildingId?:string}|null>(null)
+  const [unitOpen,setUnitOpen]=useState(false)
+  const [buildingId,setBuildingId]=useState('')
+  const [floorId,setFloorId]=useState('')
+  const [drafts,setDrafts]=useState<Draft[]>([blank()])
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [success,setSuccess]=useState('')
+  const [refreshRequired,setRefreshRequired]=useState(false)
+  const previewRef=useRef<HTMLElement>(null)
+  const canAdd=allowed&&!refreshRequired&&!busy
+  const selected=structure.units.find(u=>u.id===selectedId)
+  const selectedFloor=structure.floors.find(f=>f.id===selected?.floor_id)
+  const selectedBuilding=structure.buildings.find(b=>b.id===selectedFloor?.building_id)
+  const resident=selected&&residents[selected.id]
+  useEffect(()=>{
+    let alive=true
+    setResidentState('loading');setResidents({})
+    void fetchPropertyResidents(organizationId,structure.units).then(data=>{if(alive){setResidents(data);setResidentState('ready')}}).catch(()=>{if(alive)setResidentState('error')})
+    return()=>{alive=false}
+  },[organizationId,structure.units,residentRetry])
+  useEffect(()=>{
+    let alive=true
+    setInvoice('')
+    if(resident&&selected)void fetchResidentMonthStatus(resident,selected.id).then(value=>{if(alive)setInvoice(value)}).catch(()=>{if(alive)setInvoice('Invoice status unavailable')})
+    return()=>{alive=false}
+  },[resident,selected])
+  useEffect(()=>{
+    if(selectedId&&window.matchMedia('(max-width: 760px)').matches)previewRef.current?.scrollIntoView({block:'nearest',behavior:'smooth'})
+  },[selectedId])
+  useEffect(()=>{
+    if(!allowed||!initialAction)return
+    if(initialAction==='building')setBundle({mode:'building'})
+    else if(initialAction==='floor'&&structure.buildings.length)setBundle({mode:'floor'})
+    else if(initialAction==='unit'&&structure.floors.length){
+      const f=structure.floors[0];setBuildingId(f.building_id);setFloorId(f.id);setDrafts([blank()]);setUnitOpen(true)
     }
+  },[allowed,initialAction,structure.floors,structure.buildings])
+  function clearIntent(){if(initialAction)navigate('/properties/'+propertyId,{replace:true})}
+  function openBundle(mode:'building'|'floor',id?:string){if(canAdd){setError('');setSuccess('');setBundle({mode,buildingId:id})}}
+  function openUnits(id?:string){
+    if(!canAdd)return
+    const f=structure.floors.find(f=>f.id===id)??structure.floors[0]
+    if(!f)return
+    setBuildingId(f.building_id);setFloorId(f.id);setDrafts([blank()]);setError('');setSuccess('');setUnitOpen(true)
   }
-
-  const totals = useMemo(() => {
-    const counts = {
-      occupied: 0, vacant: 0, reserved: 0, under_maintenance: 0, unavailable: 0,
-    }
-    for (const unit of structure.units) {
-      if (unit.status in counts && unit.status !== 'deleted') {
-        counts[unit.status as keyof typeof counts] += 1
-      }
-    }
-    const total = structure.units.length
-    return {
-      counts,
-      total,
-      percentage: total > 0 ? Math.round((counts.occupied / total) * 100) : 0,
-    }
-  }, [structure.units])
-
-  const selectedUnit = structure.units.find(unit => unit.id === selectedUnitId) ?? null
-  const selectedFloor = selectedUnit
-    ? structure.floors.find(floor => floor.id === selectedUnit.floor_id) ?? null
-    : null
-  const selectedBuilding = selectedFloor
-    ? structure.buildings.find(building => building.id === selectedFloor.building_id) ?? null
-    : null
-
-  const floorsInBuilding = structure.floors.filter(floor => floor.building_id === buildingId)
-
-  const visibleUnits = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    return query
-      ? structure.units.filter(unit => unit.name.toLowerCase().includes(query))
-      : structure.units
-  }, [structure.units, search])
-
-  function openUnit() {
-    setMode('unit')
-    setError('')
-    setSuccess('')
-    setUnitName('')
-    setRent('')
-    const firstBuildingId = structure.buildings[0]?.id ?? ''
-    setBuildingId(firstBuildingId)
-    setFloorId(structure.floors.find(floor => floor.building_id === firstBuildingId)?.id ?? '')
+  async function refresh(){
+    try{const next=await fetchPropertyStructure(propertyId);onStructureChanged(next);setRefreshRequired(false);setError('')}
+    catch{setRefreshRequired(true);setError('Could not refresh inventory. Reload the records before creating anything else.')}
   }
-
-  function selectBuilding(nextId: string) {
-    setBuildingId(nextId)
-    setFloorId(structure.floors.find(floor => floor.building_id === nextId)?.id ?? '')
+  async function saved(message:string){
+    setSuccess(message);setBundle(null);setUnitOpen(false);clearIntent();setRefreshRequired(true)
+    await refresh()
   }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!mode || busy) return
-    try {
-      setBusy(true)
-      setError('')
-      if (!floorId) throw new Error('Select a floor first.')
-      if (rent.trim() && (!Number.isFinite(Number(rent)) || Number(rent) < 0)) {
-        throw new Error('Enter a valid default rent amount.')
-      }
-      await createUnits({
-        propertyId,
-        buildingId,
-        floorId,
-        units: [{
-          name: unitName,
-          defaultRent: rent.trim() === '' ? null : Number(rent),
-        }],
-      })
-      const updated = await fetchPropertyStructure(propertyId)
-      setStructure(updated)
-      setMode(null)
-      setSuccess('Unit added successfully. It begins with Vacant status.')
-      if (initialAction) navigate(`/properties/${propertyId}`, { replace: true })
-      try {
-        await onUnitAdded()
-      } catch (refreshError) {
-        console.error('[Properties] Unit saved, but service totals could not refresh', refreshError)
-        setError('The unit was saved. Reload this property to refresh billing-service meter counts.')
-      }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'The unit could not be saved.')
-    } finally {
-      setBusy(false)
-    }
+  async function submitUnits(e:FormEvent){
+    e.preventDefault()
+    if(!canAdd||!floorId)return
+    const units=drafts.map(d=>({name:d.name.trim(),defaultRent:d.rent.trim()===''?null:Number(d.rent)}))
+    if(units.some(u=>!u.name||(u.defaultRent!==null&&(!Number.isFinite(u.defaultRent)||u.defaultRent<0)))||new Set(units.map(u=>u.name.toLowerCase())).size!==units.length){setError('Enter unique unit names and valid optional rent amounts.');return}
+    setBusy(true);setError('')
+    try{await createUnits({propertyId,buildingId,floorId,units});await saved(units.length+' vacant '+(units.length===1?'unit':'units')+' added successfully.')}
+    catch{setUnitOpen(false);clearIntent();setRefreshRequired(true);setError('Could not confirm that the units were saved. Refresh inventory before trying again.')}
+    finally{setBusy(false)}
   }
-
-  return (
-    <section className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#1e6a59]">
-            Property configuration
-          </div>
-          <h2 className="mt-1 font-['Newsreader'] text-2xl font-semibold text-[#111e19]">Units & occupancy</h2>
-          <p className="mt-1 text-sm text-[#424845]">
-            Monitor the property's units, vacancies and building structure.
-          </p>
-        </div>
-        {canCreate && <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => setBundleMode('building')}
-            className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-xs font-semibold text-[#1e6a59] shadow-sm">
-            + Building & floor with units
-          </button>
-          <button type="button" onClick={() => setBundleMode('floor')} disabled={!structure.buildings.length}
-            className="rounded-xl border border-[#dcece2] bg-white px-3 py-2.5 text-xs font-semibold text-[#1e6a59] shadow-sm disabled:opacity-45">
-            + Floor with units
-          </button>
-          <button type="button" onClick={openUnit} disabled={!structure.floors.length}
-            className="inline-flex items-center gap-1 rounded-xl bg-[#10211c] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(16,33,28,.14)] disabled:opacity-45">
-            <span className="material-symbols-outlined text-[18px]">add</span>
-            Add unit
-          </button>
-        </div>}
-      </div>
-
-      {success && <div role="status" className="rounded-xl border border-[#bee8ce] bg-[#e7f7ee] px-4 py-3 text-sm text-[#005142]">{success}</div>}
-      {error && !mode && <div role="alert" className="rounded-xl border border-[#ffd9d3] bg-[#fff0ee] px-4 py-3 text-sm text-[#93000a]">{error}</div>}
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(280px,0.85fr)]">
-        <div className="rounded-2xl border border-[#dcece2] bg-white p-5 shadow-[0_12px_34px_rgba(16,33,28,.05)] sm:p-6">
-          <div className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#1e6a59]">Property</div>
-          <h3 className="mt-1 font-['Newsreader'] text-xl font-semibold text-[#111e19]">Occupancy overview</h3>
-          <div className="occupancy-body !gap-6 !px-0 !pb-0 !pt-5">
-            <div className="occupancy-ring" style={{ '--progress': `${totals.percentage}%` } as CSSProperties}>
-              <div>
-                <strong>{totals.percentage}%</strong>
-                <span>occupied</span>
-              </div>
-            </div>
-            <div className="occupancy-stats">
-              {stateOrder.map(state => (
-                <div key={state.key} className="status-row">
-                  <span>
-                    <i className={state.dot} style={state.key === 'unavailable' ? { background: '#8b9690' } : undefined}/>
-                    {state.label}
-                  </span>
-                  <strong>{totals.counts[state.key]}</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            { label: 'Total units', value: totals.total, icon: 'meeting_room' },
-            { label: 'Occupied', value: totals.counts.occupied, icon: 'check_circle' },
-            { label: 'Vacant', value: totals.counts.vacant, icon: 'door_open' },
-            { label: 'Buildings', value: structure.buildings.length, icon: 'apartment' },
-          ].map(item => (
-            <div key={item.label} className="rounded-2xl border border-[#dcece2] bg-white p-4 shadow-[0_8px_24px_rgba(16,33,28,.04)]">
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-[11px] font-semibold text-[#737875]">{item.label}</span>
-                <span className="material-symbols-outlined rounded-lg bg-[#e7f7ee] p-1.5 text-[#1e6a59]">{item.icon}</span>
-              </div>
-              <div className="mt-4 font-['Newsreader'] text-3xl font-semibold text-[#111e19]">{item.value}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-[#dcece2] bg-white p-5 shadow-[0_12px_34px_rgba(16,33,28,.05)] sm:p-6">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="font-['Newsreader'] text-xl font-semibold text-[#111e19]">Unit directory</h3>
-            <p className="mt-1 text-xs text-[#737875]">Organized by building and floor.</p>
-          </div>
-          <label className="flex items-center gap-2 rounded-xl bg-[#edfdf3] px-3 py-2">
-            <span className="material-symbols-outlined text-[18px] text-[#1e6a59]">search</span>
-            <input type="search" aria-label="Search property units" value={search}
-              onChange={event => setSearch(event.target.value)} placeholder="Search units"
-              className="w-full border-0 bg-transparent text-xs text-[#111e19] outline-none sm:w-[180px]"/>
-          </label>
-        </div>
-        {structure.buildings.length === 0 ? (
-          <div className="mt-5 rounded-xl bg-[#edfdf3] p-6 text-center text-sm text-[#424845]">
-            No buildings configured. Add a building, then a floor, to create the first unit.
-          </div>
-        ) : structure.floors.length === 0 ? (
-          <div className="mt-5 rounded-xl bg-[#edfdf3] p-6 text-center text-sm text-[#424845]">
-            No floors configured. Add a floor before creating units.
-          </div>
-        ) : visibleUnits.length === 0 && search.trim() ? (
-          <div className="mt-5 rounded-xl bg-[#edfdf3] p-6 text-center text-sm text-[#737875]">No matching units.</div>
-        ) : (
-          <div className="mt-5 space-y-4">
-            {structure.buildings.map(building => {
-              const buildingFloors = structure.floors.filter(floor => floor.building_id === building.id)
-              const buildingHasMatches = buildingFloors.some(floor => visibleUnits.some(unit => unit.floor_id === floor.id))
-              if (search.trim() && !buildingHasMatches) return null
-              return (
-                <div key={building.id} className="overflow-hidden rounded-xl border border-[#dcece2]">
-                  <div className="flex items-center gap-2 bg-[#e7f7ee] px-4 py-3 text-sm font-semibold text-[#111e19]">
-                    <span className="material-symbols-outlined text-[18px] text-[#1e6a59]">apartment</span>{building.name}
-                  </div>
-                  {buildingFloors.length === 0 && (
-                    <p className="px-4 py-4 text-xs text-[#737875]">No floors configured in this building.</p>
-                  )}
-                  {buildingFloors.map(floor => {
-                    const floorUnits = visibleUnits.filter(unit => unit.floor_id === floor.id)
-                    if (search.trim() && floorUnits.length === 0) return null
-                    return (
-                      <div key={floor.id} className="border-t border-[#dcece2] px-4 py-3">
-                        <div className="mb-3 flex items-center justify-between">
-                          <strong className="text-xs text-[#424845]">{floor.name}</strong>
-                          <span className="text-[10px] text-[#737875]">{floorUnits.length} unit{floorUnits.length === 1 ? '' : 's'}</span>
-                        </div>
-                        {floorUnits.length === 0 ? (
-                          <p className="text-xs text-[#737875]">No units yet.</p>
-                        ) : (
-                          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                            {floorUnits.map(unit => (
-                              <button
-                                type="button"
-                                key={unit.id}
-                                aria-label={`View ${unit.name} meter readings and consumption`}
-                                onClick={() => setSelectedUnitId(unit.id)}
-                                className="group flex w-full items-center justify-between gap-3 rounded-xl bg-[#f3fbf6] px-3 py-3 text-left transition hover:bg-[#e7f7ee] hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#1e6a59]"
-                              >
-                                <div className="min-w-0">
-                                  <div className="truncate text-sm font-semibold text-[#111e19]">{unit.name}</div>
-                                  <div className="mt-1 text-[10px] text-[#737875]">
-                                    {unit.default_rent_amount === null ? 'Rent not set' :
-                                      `KSh ${Number(unit.default_rent_amount).toLocaleString('en-KE', { minimumFractionDigits: 2 })}`}
-                                  </div>
-                                </div>
-                                <div className="flex shrink-0 items-center gap-1">
-                                <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${
-                                  unit.status === 'occupied' ? 'bg-[#b5e7d1] text-[#005142]' :
-                                  unit.status === 'vacant' ? 'bg-white text-[#53645c]' :
-                                  'bg-[#fff5dc] text-[#7e621a]'
-                                }`}>{unitStatus(unit.status)}</span>
-                                <span className="material-symbols-outlined text-[17px] text-[#1e6a59]">chevron_right</span>
-                                </div>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
-        )}
-      </div>
-
-      {selectedUnit && (
-        <UnitBillingPanel
-          key={selectedUnit.id}
-          propertyId={propertyId}
-          unit={selectedUnit}
-          buildingName={selectedBuilding?.name ?? 'Building'}
-          floorName={selectedFloor?.name ?? 'Floor'}
-          onClose={() => setSelectedUnitId(null)}
-        />
-      )}
-
-      {canCreate && bundleMode && <PropertyStructureWizard
-        key={bundleMode}
-        mode={bundleMode}
-        propertyId={propertyId}
-        buildings={structure.buildings}
-        onClose={closeBundle}
-        onSaved={bundleSaved}
-      />}
-
-      {canCreate && mode === 'unit' && (
-        <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#10211c]/50 p-0 backdrop-blur-sm sm:items-center sm:p-6">
-          <section aria-label="Add unit" role="dialog" aria-modal="true"
-            className="max-h-[94vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-[#edfdf3] shadow-2xl sm:rounded-2xl">
-            <div className="sticky top-0 flex items-center justify-between border-b border-[#dcece2] bg-[#edfdf3] px-5 py-4">
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-widest text-[#1e6a59]">Property structure</div>
-                <h3 className="font-['Newsreader'] text-2xl font-semibold text-[#111e19]">Add unit</h3>
-              </div>
-              <button type="button" aria-label="Close" disabled={busy}
-                onClick={() => { setMode(null); setError(''); if (initialAction) navigate(`/properties/${propertyId}`, {replace:true}) }}
-                className="rounded-lg bg-white p-2 text-[#424845] disabled:opacity-50">
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            <form onSubmit={event => void submit(event)} className="space-y-5 p-5">
-              {error && <div role="alert" className="rounded-xl bg-[#fff0ee] p-3 text-sm text-[#93000a]">{error}</div>}
-              <label className="block text-xs font-semibold text-[#424845]">Building
-                <select value={buildingId} onChange={event => selectBuilding(event.target.value)} required
-                  className="mt-2 w-full rounded-xl border border-[#dcece2] bg-white p-3 text-sm">
-                  {structure.buildings.map(building => <option key={building.id} value={building.id}>{building.name}</option>)}
-                </select>
-              </label>
-              <label className="block text-xs font-semibold text-[#424845]">Floor
-                <select value={floorId} onChange={event => setFloorId(event.target.value)} required
-                  className="mt-2 w-full rounded-xl border border-[#dcece2] bg-white p-3 text-sm">
-                  {floorsInBuilding.map(floor => <option key={floor.id} value={floor.id}>{floor.name}</option>)}
-                </select>
-              </label>
-              {floorsInBuilding.length === 0 && (
-                <p className="rounded-xl bg-[#fff5dc] p-3 text-xs text-[#7e621a]">
-                  This building has no floors yet. Use Add floor & units first.
-                </p>
-              )}
-              <label className="block text-xs font-semibold text-[#424845]">Unit name
-                <input value={unitName} onChange={event => setUnitName(event.target.value)}
-                  required maxLength={100} placeholder="e.g. A9"
-                  className="mt-2 w-full rounded-xl border border-[#dcece2] bg-white p-3 text-sm"/>
-              </label>
-              <label className="block text-xs font-semibold text-[#424845]">
-                Default rent (KSh) · Optional
-                <input type="number" min="0" step="0.01" value={rent}
-                  onChange={event => setRent(event.target.value)} placeholder="e.g. 12000"
-                  className="mt-2 w-full rounded-xl border border-[#dcece2] bg-white p-3 text-sm"/>
-              </label>
-              <p className="rounded-xl bg-[#e7f7ee] p-3 text-xs leading-5 text-[#424845]">
-                New units begin as vacant. Configure usage-based meters for the unit under Billing services.
-              </p>
-              <div className="flex justify-end gap-3 border-t border-[#dcece2] pt-4">
-                <button type="button" disabled={busy}
-                  onClick={() => { setMode(null); setError(''); if (initialAction) navigate(`/properties/${propertyId}`, {replace:true}) }}
-                  className="rounded-xl px-4 py-2.5 text-sm font-semibold text-[#424845] disabled:opacity-50">Cancel</button>
-                <button type="submit" disabled={busy || !floorId}
-                  className="rounded-xl bg-[#10211c] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
-                  {busy ? 'Saving…' : 'Add unit'}
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+  const total=structure.units.length
+  const counts=Object.fromEntries(unitStates.map(s=>[s.key,structure.units.filter(u=>u.status===s.key).length])) as Record<UnitState,number>
+  const percent=total?Math.round(counts.occupied/total*100):0
+  const q=search.trim().toLowerCase()
+  const filtering=!!q||filter!=='all'
+  const matches=structure.units.filter(u=>{
+    if(filter!=='all'&&u.status!==filter)return false
+    const f=structure.floors.find(f=>f.id===u.floor_id),b=structure.buildings.find(b=>b.id===f?.building_id)
+    return !q||[u.name,f?.name,b?.name,residents[u.id]?.fullName].some(v=>v?.toLowerCase().includes(q))
+  })
+  function changeSearch(v:string){setSearch(v);setClosed(new Set());setSelectedId('')}
+  function changeFilter(v:UnitState|'all'){setFilter(v);setClosed(new Set());setSelectedId('')}
+  function toggle(id:string){setClosed(prev=>{const next=new Set(prev);if(next.has(id))next.delete(id);else next.add(id);return next})}
+  function selectUnit(u:PropertyUnit){setSelectedId(u.id);setMeterOpen(false)}
+  function unitButton(u:PropertyUnit){return <button type="button" key={u.id} className={'ps-unit-row'+(selectedId===u.id?' selected':'')} aria-pressed={selectedId===u.id} aria-label={'View unit '+u.name} onClick={()=>selectUnit(u)}>
+    <span className="ps-unit-main"><Icon name="door_open"/><span><strong>{u.name}</strong>{residents[u.id]&&<small>{residents[u.id]?.fullName}</small>}</span></span><UnitStatus status={u.status}/><Icon name="chevron_right"/>
+  </button>}
+  return <div className="ps-inventory">
+    <section className="ps-surface ps-occupancy">
+      <div className="ps-occupancy-heading"><div><h2>Occupancy overview</h2><p>{counts.occupied} of {total} units occupied</p></div><strong>{percent}%</strong></div>
+      <div className="ps-occupancy-track" role="img" aria-label={unitStates.map(s=>s.label+': '+counts[s.key]).join(', ')}>{unitStates.map(s=><i key={s.key} className={'ps-segment-'+s.key} style={{width:total?counts[s.key]/total*100+'%':'0%'}}/>)}</div>
+      <div className="ps-legend">{unitStates.map(s=><span key={s.key}><i className={'ps-segment-'+s.key}/>{s.label} <strong>{counts[s.key]}</strong></span>)}</div>
     </section>
-  )
+    <header className="ps-inventory-heading"><div><h2>Buildings &amp; units</h2><p>{structure.buildings.length} buildings · {structure.floors.length} floors · {total} units</p></div>{allowed&&<div className="ps-action-row"><button className="ps-button ps-secondary" disabled={!canAdd} onClick={()=>openBundle('building')}><Icon name="domain_add"/> Add building</button><button className="ps-button ps-secondary" disabled={!canAdd||!structure.buildings.length} onClick={()=>openBundle('floor')}><Icon name="layers"/> Create floor</button><button className="ps-button ps-primary" disabled={!canAdd||!structure.floors.length} onClick={()=>openUnits()}><Icon name="add"/> Add units</button></div>}</header>
+    {success&&<div role="status" className="ps-success">{success}</div>}
+    {error&&!unitOpen&&<div role="alert" className="ps-inline-alert">{error}{refreshRequired&&<button type="button" className="ps-button ps-secondary" onClick={()=>void refresh()}>Refresh inventory</button>}</div>}
+    {structure.buildings.length>0&&<><SearchField label="Search units" value={search} onChange={changeSearch} placeholder="Search units, floors or residents"/><div className="ps-filters" role="group" aria-label="Unit status filter">{[{key:'all' as const,label:'All units'},...unitStates].map(s=><button key={s.key} type="button" aria-pressed={filter===s.key} onClick={()=>changeFilter(s.key)}>{s.label}</button>)}</div></>}
+    {residentState==='error'&&<div className="ps-inline-alert" role="alert">Resident information is unavailable. Unit records remain available.<button type="button" className="ps-button ps-secondary" onClick={()=>setResidentRetry(v=>v+1)}>Retry residents</button></div>}
+    {!structure.buildings.length?<StateCard icon="domain_add" title="No buildings yet" description="Add a building, its floors and units to start assigning tenants.">{allowed&&<button className="ps-button ps-primary" disabled={!canAdd} onClick={()=>openBundle('building')}><Icon name="add"/> Add building + floor + units</button>}</StateCard>:filtering&&!matches.length?<StateCard icon="search_off" title={q?'No units match “'+search.trim()+'”':'No units match this status'} description="Try another search or reset the status filter."><button type="button" className="ps-button ps-secondary" onClick={()=>{changeSearch('');changeFilter('all')}}>Reset filters</button></StateCard>:<div className={'ps-inventory-grid'+(selected?' has-preview':'')}>
+      <div className="ps-building-list">{structure.buildings.map(b=>{
+        const floors=structure.floors.filter(f=>f.building_id===b.id)
+        const all=structure.units.filter(u=>floors.some(f=>f.id===u.floor_id))
+        const visible=floors.filter(f=>!filtering||matches.some(u=>u.floor_id===f.id))
+        if(filtering&&!visible.length)return null
+        return <section className="ps-surface ps-building" key={b.id}>
+          <button className="ps-group-heading" type="button" aria-expanded={!closed.has(b.id)} onClick={()=>toggle(b.id)}><span><Icon name="apartment"/><strong>{b.name}</strong></span><span>{all.filter(u=>u.status==='occupied').length}/{all.length} occupied <Icon name={closed.has(b.id)?'expand_more':'expand_less'}/></span></button>
+          {!closed.has(b.id)&&(!floors.length?<StateCard icon="layers" title={b.name+' has no floors yet'} description="Create a floor and its units to start assigning tenants.">{allowed&&<button className="ps-button ps-primary" disabled={!canAdd} onClick={()=>openBundle('floor',b.id)}><Icon name="add"/> Create floor</button>}</StateCard>:visible.map(f=>{
+            const allUnits=structure.units.filter(u=>u.floor_id===f.id)
+            const units=matches.filter(u=>u.floor_id===f.id)
+            return <div className="ps-floor" key={f.id}><button className="ps-floor-heading" type="button" aria-expanded={!closed.has(f.id)} onClick={()=>toggle(f.id)}><span><Icon name="layers"/><strong>{f.name}</strong></span><span>{allUnits.length} units <Icon name={closed.has(f.id)?'expand_more':'expand_less'}/></span></button>
+              {!closed.has(f.id)&&(!allUnits.length?<StateCard icon="door_open" title={f.name+' has 0 units'} description={'Add units to '+f.name+' in '+b.name+' to make them available for tenants and billing.'}>{allowed&&<button className="ps-button ps-primary" disabled={!canAdd} onClick={()=>openUnits(f.id)}><Icon name="add"/> Add units</button>}</StateCard>:<div className="ps-unit-list">{units.map(unitButton)}</div>)}
+            </div>
+          }))}
+        </section>
+      })}</div>
+      {selected&&<aside className="ps-surface ps-preview" ref={previewRef} aria-label="Selected unit details">
+        <header><h2>Unit {selected.name}</h2><button className="ps-icon-button" type="button" aria-label="Close unit preview" onClick={()=>setSelectedId('')}><Icon name="close"/></button></header>
+        <p>{selectedBuilding?.name} · {selectedFloor?.name}</p><UnitStatus status={selected.status}/>
+        <dl><div><dt>Resident</dt><dd>{resident?.fullName??(selected.status==='occupied'||selected.status==='reserved'?(residentState==='loading'?'Loading…':residentState==='error'?'Unavailable':'No matching current lease'):'Unassigned')}</dd></div>
+          <div><dt>{resident?resident.billingFrequency==='monthly'?'Monthly rent':'Lease rent ('+resident.billingFrequency+')':'Default rent'}</dt><dd>{resident?(resident.rent===null?'Not recorded':money(resident.rent)):(selected.default_rent_amount===null?'Not set':money(selected.default_rent_amount))}</dd></div>
+          {resident&&<div><dt>{currentBillingMonth().label} invoice</dt><dd>{invoice||'Checking…'}</dd></div>}
+        </dl>
+        {resident&&<Link className="ps-button ps-primary" to={'/tenants/'+resident.tenantId+'?view=invoices'}>View tenant ledger <Icon name="arrow_forward"/></Link>}
+        <button type="button" className="ps-button ps-secondary" onClick={()=>setMeterOpen(true)}><Icon name="data_usage"/> Meter readings &amp; consumption</button>
+      </aside>}
+    </div>}
+    {meterOpen&&selected&&<UnitBillingPanel key={selected.id} propertyId={propertyId} unit={selected} buildingName={selectedBuilding?.name??'Building'} floorName={selectedFloor?.name??'Floor'} onClose={()=>setMeterOpen(false)}/>}
+    {allowed&&bundle&&<PropertyStructureWizard key={bundle.mode+bundle.buildingId} mode={bundle.mode} propertyId={propertyId} buildings={structure.buildings} initialBuildingId={bundle.buildingId} onClose={()=>{setBundle(null);clearIntent()}} onSaved={()=>saved('Property structure saved with its floor and units.')}/>}
+    {allowed&&unitOpen&&<div className="ps-dialog-backdrop"><section className="ps-surface ps-dialog" role="dialog" aria-modal="true" aria-label="Add units"><header><h2>Add units</h2><button type="button" className="ps-icon-button" aria-label="Close" disabled={busy} onClick={()=>{setUnitOpen(false);clearIntent()}}><Icon name="close"/></button></header><form onSubmit={e=>void submitUnits(e)}>
+      <label>Building<select value={buildingId} onChange={e=>{setBuildingId(e.target.value);setFloorId(structure.floors.find(f=>f.building_id===e.target.value)?.id??'')}} required>{structure.buildings.map(b=><option value={b.id} key={b.id}>{b.name}</option>)}</select></label>
+      <label>Floor<select value={floorId} onChange={e=>setFloorId(e.target.value)} required>{structure.floors.filter(f=>f.building_id===buildingId).map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+      {!floorId&&<p>Create a floor in this building first.</p>}
+      {drafts.map((d,i)=><div className="ps-unit-draft" key={i}><label>Unit name<input required maxLength={100} value={d.name} onChange={e=>setDrafts(prev=>prev.map((v,j)=>j===i?{...v,name:e.target.value}:v))}/></label><label>Default rent (KSh)<input type="number" min="0" step="0.01" value={d.rent} onChange={e=>setDrafts(prev=>prev.map((v,j)=>j===i?{...v,rent:e.target.value}:v))}/></label>{drafts.length>1&&<button type="button" className="ps-icon-button" aria-label={'Remove unit '+(i+1)} onClick={()=>setDrafts(prev=>prev.filter((_,j)=>j!==i))}><Icon name="close"/></button>}</div>)}
+      <button className="ps-button ps-secondary" type="button" disabled={busy||drafts.length>=150} onClick={()=>setDrafts(prev=>[...prev,blank()])}><Icon name="add"/> Add another unit</button>
+      {error&&<p className="ps-inline-alert" role="alert">{error}</p>}
+      <p>New units begin as vacant.</p><footer><button type="button" className="ps-button ps-secondary" disabled={busy} onClick={()=>{setUnitOpen(false);clearIntent()}}>Cancel</button><button type="submit" className="ps-button ps-primary" disabled={busy||!floorId}>{busy?'Saving…':'Save units'}</button></footer>
+    </form></section></div>}
+  </div>
 }
-

@@ -264,7 +264,8 @@ export default function DashboardPage({ user, organizationId }: Props) {
             <div className="quick-add-menu-header"><strong>Create new</strong><button type="button" aria-label="Close add menu" onClick={()=>setQuickAddOpen(false)}>×</button></div>
             <div className="quick-add-list">{quickActions.map(action=><button key={action.label} type="button" className="quick-add-item" onClick={()=>{
               setQuickAddOpen(false)
-              if(action.kind)setQuickAddKind(action.kind)
+              if(action.kind==='floor')navigate('/properties?create=floor')
+              else if(action.kind)setQuickAddKind(action.kind)
               else if(action.href)navigate(action.href)
             }}><span className="quick-add-item-icon"><Icon name={action.icon}/></span><span className="quick-add-item-copy"><strong>{action.label}</strong><small>{action.description}</small></span><Icon name="chevron_right"/></button>)}</div>
           </div>}

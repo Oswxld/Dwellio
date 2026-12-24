@@ -8,6 +8,7 @@ type Props = {
   mode: Mode
   propertyId: string
   buildings: PropertyBuilding[]
+  initialBuildingId?: string
   onClose: () => void
   onSaved: () => Promise<void>
 }
@@ -16,10 +17,10 @@ const inputClass = 'mt-1 w-full rounded-xl border border-[#dcece2] bg-white px-3
 let nextKey = 1
 
 export default function PropertyStructureWizard({
-  mode, propertyId, buildings, onClose, onSaved,
+  mode, propertyId, buildings, initialBuildingId, onClose, onSaved,
 }: Props) {
   const [buildingName, setBuildingName] = useState('')
-  const [buildingId, setBuildingId] = useState(buildings[0]?.id ?? '')
+  const [buildingId, setBuildingId] = useState(buildings.find(b=>b.id===initialBuildingId)?.id ?? buildings[0]?.id ?? '')
   const [floorName, setFloorName] = useState('')
   const [floorNumber, setFloorNumber] = useState('')
   const [units, setUnits] = useState<UnitDraft[]>([
@@ -200,3 +201,4 @@ export default function PropertyStructureWizard({
     </div>
   )
 }
+

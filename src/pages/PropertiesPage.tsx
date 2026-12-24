@@ -1,201 +1,104 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useWorkspaceAccess } from '../lib/WorkspaceAccess'
+import { getDashboardInventory, createDashboardProperty } from '../lib/dashboard'
+import type { DashboardInventory } from '../types/dashboard'
+import Icon from '../components/WorkspaceIcon'
+import { fetchOrganizationName, fetchOrganizationProperties, type OrganizationProperty } from '../features/properties/data/propertiesRepository'
+import { PropertyLoading, PropertyMiniature, PropertyStatus, SearchField, StateCard, propertyLocation } from '../features/properties/components/propertyUi'
+import '../features/properties/properties-stitch.css'
 
-import PageSkeleton from '../components/loading/PageSkeleton'
-import {
-  fetchOrganizationName,
-  fetchOrganizationProperties,
-  type OrganizationProperty,
-} from '../features/properties/data/propertiesRepository'
-
-type PropertiesPageProps = {
-  organizationId: string
-}
-
-function locationLabel(property: OrganizationProperty) {
-  return [property.address, property.city, property.county]
-    .filter((value, index, values) =>
-      Boolean(value?.trim()) &&
-      values.findIndex(item => item?.trim().toLowerCase() === value?.trim().toLowerCase()) === index,
-    )
-    .join(' · ') || 'Location not added'
-}
-
-function statusLabel(status: OrganizationProperty['status']) {
-  if (status === 'under_maintenance') return 'Under maintenance'
-  return status === 'active' ? 'Active' : 'Inactive'
-}
-
-export default function PropertiesPage({ organizationId }: PropertiesPageProps) {
-  const location = useLocation()
-  const initialCreate = new URLSearchParams(location.search).get('create')
-  const createQuery = ['building','floor','unit'].includes(initialCreate ?? '')
-    ? `?create=${initialCreate}` : ''
-  const [properties, setProperties] = useState<OrganizationProperty[]>([])
-  const [organizationName, setOrganizationName] = useState('')
-  const [search, setSearch] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [retryKey, setRetryKey] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function load() {
-      setLoading(true)
-      setError('')
-      try {
-        const [items, name] = await Promise.all([
-          fetchOrganizationProperties(organizationId),
-          fetchOrganizationName(organizationId),
-        ])
-        if (cancelled) return
-        setProperties(items)
-        setOrganizationName(name)
-      } catch (caught) {
-        if (cancelled) return
-        setError(caught instanceof Error ? caught.message : 'Could not load properties.')
-      } finally {
-        if (!cancelled) setLoading(false)
+export default function PropertiesPage({organizationId}:{organizationId:string}){
+  const location=useLocation(), navigate=useNavigate()
+  const {canCreate,decision}=useWorkspaceAccess()
+  const canAdd=canCreate&&decision?.can_manage
+  const requested=new URLSearchParams(location.search).get('create')
+  const intent=requested==='building'||requested==='floor'||requested==='unit'?requested:null
+  const [properties,setProperties]=useState<OrganizationProperty[]>([])
+  const [organizationName,setOrganizationName]=useState('')
+  const [search,setSearch]=useState('')
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState(false)
+  const [revision,setRevision]=useState(0)
+  const [counts,setCounts]=useState<Record<string,DashboardInventory|null>>({})
+  const [showAdd,setShowAdd]=useState(false)
+  const [name,setName]=useState('')
+  const [address,setAddress]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [createError,setCreateError]=useState('')
+  useEffect(()=>{
+    let active=true
+    setLoading(true);setError(false);setCounts({})
+    void Promise.all([fetchOrganizationProperties(organizationId),fetchOrganizationName(organizationId)]).then(async([rows,org])=>{
+      if(!active)return
+      setProperties(rows);setOrganizationName(org);setLoading(false)
+      for(let i=0;i<rows.length&&active;i+=4){
+        await Promise.all(rows.slice(i,i+4).map(async row=>{
+          let value:DashboardInventory|null=null
+          try{value=await getDashboardInventory(row.id)}catch{}
+          if(active)setCounts(old=>({...old,[row.id]:value}))
+        }))
       }
-    }
-
-    void load()
-    return () => { cancelled = true }
-  }, [organizationId, retryKey])
-
-  const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase()
-    if (!query) return properties
-    return properties.filter(property =>
-      [property.name, property.address, property.city, property.county, property.status]
-        .some(value => value?.toLowerCase().includes(query)),
-    )
-  }, [properties, search])
-
-  const activeCount = properties.filter(property => property.status === 'active').length
-
-  if (loading) return <PageSkeleton variant="dashboard" />
-
-  return (
-    <div className="min-h-full bg-[#edfdf3] px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1450px] space-y-6">
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#1e6a59]">
-              Organization workspace
-            </div>
-            <h1 className="mt-1 font-['Newsreader'] text-4xl font-medium tracking-tight text-[#111e19]">
-              Properties
-            </h1>
-            <p className="mt-2 text-sm text-[#424845]">
-              Manage properties belonging to your organization.
-            </p>
-          </div>
-          <div className="inline-flex items-center gap-3 rounded-2xl border border-[#dcece2] bg-white px-4 py-3 shadow-[0_10px_26px_rgba(16,33,28,0.05)]">
-            <span className="material-symbols-outlined rounded-xl bg-[#e7f7ee] p-2 text-[#1e6a59]">apartment</span>
-            <div>
-              <span className="block text-[10px] font-bold uppercase tracking-widest text-[#737875]">Organization</span>
-              <strong className="block text-sm text-[#111e19]">{organizationName}</strong>
-            </div>
-          </div>
-        </header>
-
-        {error ? (
-          <section role="alert" className="rounded-2xl border border-[#ba1a1a]/20 bg-white p-6 shadow-sm">
-            <h2 className="font-semibold text-[#93000a]">Unable to load properties</h2>
-            <p className="mt-2 text-sm text-[#424845]">{error}</p>
-            <button type="button" onClick={() => setRetryKey(value => value + 1)}
-              className="mt-4 rounded-xl bg-[#10211c] px-5 py-2.5 text-sm font-semibold text-white">
-              Try again
-            </button>
-          </section>
-        ) : (
-          <>
-            <section className="grid gap-3 sm:grid-cols-3">
-              {[
-                { label: 'Properties', value: properties.length, icon: 'domain' },
-                { label: 'Active properties', value: activeCount, icon: 'check_circle' },
-                { label: 'Other statuses', value: properties.length - activeCount, icon: 'info' },
-              ].map(stat => (
-                <div key={stat.label} className="rounded-2xl border border-[#dcece2] bg-white p-5 shadow-[0_12px_32px_rgba(16,33,28,0.04)]">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#737875]">{stat.label}</span>
-                    <span className="material-symbols-outlined rounded-lg bg-[#e7f7ee] p-2 text-[20px] text-[#1e6a59]">{stat.icon}</span>
-                  </div>
-                  <div className="mt-2 font-['Newsreader'] text-3xl font-semibold text-[#111e19]">{stat.value}</div>
-                </div>
-              ))}
-            </section>
-
-            <section className="rounded-2xl border border-[#dcece2] bg-white p-5 shadow-[0_14px_40px_rgba(16,33,28,0.05)] sm:p-6">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <h2 className="font-['Newsreader'] text-2xl text-[#111e19]">Your properties</h2>
-                  <p className="mt-1 text-xs text-[#737875]">Select a property to view its units, occupancy and configuration.</p>
-                </div>
-                <label className="flex w-full items-center gap-2 rounded-xl border border-[#dcece2] bg-[#edfdf3] px-3 py-2 sm:max-w-[340px]">
-                  <span className="material-symbols-outlined text-[20px] text-[#1e6a59]">search</span>
-                  <input
-                    type="search"
-                    aria-label="Search properties"
-                    value={search}
-                    onChange={event => setSearch(event.target.value)}
-                    placeholder="Search properties or locations"
-                    className="min-w-0 w-full border-0 bg-transparent text-sm text-[#111e19] outline-none"
-                  />
-                </label>
-              </div>
-
-              {properties.length === 0 ? (
-                <div className="mt-6 rounded-2xl bg-[#edfdf3] px-6 py-12 text-center">
-                  <span className="material-symbols-outlined text-4xl text-[#1e6a59]">apartment</span>
-                  <h3 className="mt-3 font-semibold text-[#111e19]">No properties yet</h3>
-                  <p className="mt-1 text-sm text-[#737875]">Properties added to this organization will appear here.</p>
-                </div>
-              ) : filtered.length === 0 ? (
-                <p className="mt-6 rounded-xl bg-[#edfdf3] p-6 text-center text-sm text-[#737875]">
-                  No properties match your search.
-                </p>
-              ) : (
-                <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  {filtered.map(property => (
-                    <Link
-                      key={property.id}
-                      to={`/properties/${property.id}${createQuery}`}
-                      className="group flex min-h-[190px] flex-col justify-between rounded-2xl border border-[#dcece2] bg-[#f3fbf6] p-5 shadow-[0_8px_22px_rgba(16,33,28,0.035)] transition hover:-translate-y-0.5 hover:border-[#a8d8c5] hover:shadow-[0_14px_30px_rgba(16,33,28,0.09)]"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="material-symbols-outlined rounded-xl bg-white p-3 text-[26px] text-[#1e6a59] shadow-sm">
-                          apartment
-                        </span>
-                        <span className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-                          property.status === 'active'
-                            ? 'bg-[#a8f1db]/55 text-[#005142]'
-                            : 'bg-[#dcece2] text-[#5c7267]'
-                        }`}>
-                          {statusLabel(property.status)}
-                        </span>
-                      </div>
-                      <div className="mt-5">
-                        <h3 className="font-['Newsreader'] text-[22px] font-semibold text-[#111e19]">{property.name}</h3>
-                        <p className="mt-1 flex items-start gap-1 text-xs text-[#737875]">
-                          <span className="material-symbols-outlined text-[16px]">location_on</span>
-                          <span>{locationLabel(property)}</span>
-                        </p>
-                      </div>
-                      <div className="mt-5 flex items-center justify-between border-t border-[#dcece2] pt-3">
-                        <span className="text-xs font-semibold text-[#1e6a59]">Configure property</span>
-                        <span className="material-symbols-outlined text-[#1e6a59] transition group-hover:translate-x-1">arrow_forward</span>
-                      </div>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
-        )}
+    }).catch(()=>{if(active){setError(true);setLoading(false);setProperties([])}})
+    return()=>{active=false}
+  },[organizationId,revision])
+  useEffect(()=>{setSearch('');setShowAdd(false)},[intent,organizationId])
+  const filtered=useMemo(()=>{
+    const q=search.trim().toLowerCase()
+    return properties.filter(p=>(!intent||p.status==='active')&&(!q||[p.name,p.address,p.city,p.county].some(s=>s?.toLowerCase().includes(q))))
+  },[properties,search,intent])
+  const active=properties.filter(p=>p.status==='active').length, maintenance=properties.filter(p=>p.status==='under_maintenance').length, inactive=properties.filter(p=>p.status==='inactive').length
+  const intentLabel=intent==='floor'?'floor':intent==='building'?'building':'unit'
+  async function addProperty(e:FormEvent<HTMLFormElement>){
+    e.preventDefault()
+    if(!canAdd||busy||!name.trim()||createError)return
+    setBusy(true);setCreateError('')
+    try{
+      const id=await createDashboardProperty(organizationId,name,address)
+      setShowAdd(false);navigate('/properties/'+id+'?create=building')
+    }catch{
+      setCreateError('Could not confirm that the property was saved. Refresh the directory before trying again.')
+    }finally{setBusy(false)}
+  }
+  function closeAdd(){if(busy)return;setShowAdd(false);setName('');setAddress('');if(createError)setRevision(v=>v+1);setCreateError('')}
+  return <div className="properties-stitch">
+    <div className="ps-header">
+      <div><nav className="ps-crumb" aria-label="Property breadcrumb"><span>{organizationName||'Workspace'}</span><span>/</span><Link to="/properties">Properties</Link></nav>
+        <h1>{intent?'Select a property to create a '+intentLabel:'Properties'}</h1>
+        {intent?<p>Choose which active property will receive the new {intentLabel}{intent==='floor'?' and units':''}.</p>:!loading&&!error&&<p>{properties.length} total · {active} active · {maintenance} under maintenance · {inactive} inactive</p>}
       </div>
+      {intent?<Link className="ps-button ps-secondary" to="/">Cancel</Link>:canAdd&&!loading&&!error&&properties.length>0&&<button className="ps-button ps-primary" onClick={()=>setShowAdd(true)}><Icon name="domain_add"/> Add property</button>}
     </div>
-  )
+    {loading?<PropertyLoading label="Loading properties…"/>:error?<StateCard icon="cloud_off" title="Could not load properties" description="We couldn’t fetch your property directory right now. Please try again." error><button className="ps-button ps-primary" onClick={()=>setRevision(v=>v+1)}><Icon name="refresh"/> Retry</button></StateCard>:<>
+      {intent&&!canCreate?<StateCard icon="lock" title="Creation is paused" description="Existing property records remain available."><Link className="ps-button ps-secondary" to="/properties">Back to Properties</Link></StateCard>:<>
+        {!!properties.length&&<SearchField label="Search properties" value={search} onChange={setSearch} placeholder="Search name or location"/>}
+        {Object.values(counts).some(v=>v===null)&&<div className="ps-inline-alert" role="alert"><span>Some inventory counts are unavailable.</span><button className="ps-button ps-secondary" onClick={()=>setRevision(v=>v+1)}>Retry</button></div>}
+        {!properties.length?<StateCard icon="apartment" title={'No properties in '+organizationName+' yet'} description="Add your first apartment block or estate to organise buildings, floors, and unit rent schedules.">
+          {canAdd&&<button className="ps-button ps-primary" onClick={()=>setShowAdd(true)}><Icon name="domain_add"/> Add first property</button>}
+        </StateCard>:!filtered.length?<StateCard icon="search_off" title={search.trim()?'No properties match “'+search.trim()+'”':'No eligible active properties'} description={search.trim()?'Try a different property name or location, or clear the search.':'Select an active property to continue creating the structure.'}>
+          {search.trim()?<button className="ps-button ps-secondary" onClick={()=>setSearch('')}>Clear search</button>:<Link className="ps-button ps-secondary" to="/properties">Back to Properties</Link>}
+        </StateCard>:<div className="ps-property-grid">
+          {filtered.map(property=>{
+            const inv=counts[property.id], unavailable=inv===null
+            const ineligible=intent==='floor'&&inv!==undefined&&inv!==null&&inv.buildings===0||intent==='unit'&&inv!==undefined&&inv!==null&&inv.units===0&&inv.buildings===0
+            return <article className="ps-surface ps-property-tile" key={property.id}>
+              <div className="ps-tile-heading"><PropertyMiniature/><div className="ps-tile-info"><h2>{property.name}</h2><p>{propertyLocation(property)}</p><p>{inv?inv.buildings+' '+(inv.buildings===1?'building':'buildings')+' · '+inv.units+' units':unavailable?'Inventory unavailable':'Loading inventory…'}</p></div><PropertyStatus status={property.status}/></div>
+              <div className="ps-tile-footer"><span>{property.status==='inactive'?'Billing paused':inv?inv.occupied+' of '+inv.units+' occupied':unavailable?'Occupancy unavailable':'Loading occupancy…'}</span>
+                {ineligible?<Link className="ps-button ps-secondary" to={'/properties/'+property.id+'?create=building'}>Set up building <Icon name="arrow_forward"/></Link>:<Link className="ps-button ps-secondary" to={'/properties/'+property.id+(intent?'?create='+intent:'')}><Icon name={intent?'arrow_forward':'tune'}/>{intent?'Create '+intentLabel+' in '+property.name:'Configure property'}</Link>}
+              </div>
+            </article>
+          })}
+        </div>}
+      </>}
+    </>}
+    {showAdd&&canAdd&&<div className="ps-dialog-backdrop" onClick={closeAdd}><section role="dialog" aria-modal="true" aria-label="Add property" className="ps-surface ps-dialog" onClick={e=>e.stopPropagation()}>
+      <header><h2>Add property</h2><button type="button" className="ps-icon-button" aria-label="Close" disabled={busy} onClick={closeAdd}><Icon name="close"/></button></header>
+      <form onSubmit={e=>void addProperty(e)}>
+        <label>Property name<input required maxLength={150} value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. SKL Plaza"/></label>
+        <label>Address or location (optional)<input maxLength={300} value={address} onChange={e=>setAddress(e.target.value)} placeholder="e.g. Gataka Road, Nairobi"/></label>
+        {createError&&<p className="ps-inline-alert" role="alert">{createError}</p>}
+        <footer><button type="button" className="ps-button ps-secondary" disabled={busy} onClick={closeAdd}>{createError?'Refresh directory':'Cancel'}</button><button type="submit" className="ps-button ps-primary" disabled={busy||!name.trim()||!!createError}>{busy?'Creating…':'Create property'}</button></footer>
+      </form>
+    </section></div>}
+  </div>
 }

@@ -17,16 +17,16 @@ const propertyColumns =
 export async function fetchOrganizationProperties(
   organizationId: string,
 ): Promise<OrganizationProperty[]> {
-  const { data, error } = await supabase
-    .from('properties')
-    .select(propertyColumns)
-    .eq('organization_id', organizationId)
-    .is('deleted_at', null)
-    .neq('status', 'deleted')
-    .order('name', { ascending: true })
-
-  if (error) throw error
-  return (data ?? []) as OrganizationProperty[]
+  const result:OrganizationProperty[]=[]
+  for(let offset=0;;offset+=200){
+    const {data,error}=await supabase.from('properties').select(propertyColumns)
+      .eq('organization_id',organizationId).is('deleted_at',null).neq('status','deleted')
+      .order('name').order('id').range(offset,offset+199)
+    if(error)throw error
+    const rows=(data??[]) as OrganizationProperty[]
+    result.push(...rows)
+    if(rows.length<200)return result
+  }
 }
 
 export async function fetchOrganizationProperty(
@@ -58,3 +58,4 @@ export async function fetchOrganizationName(
   if (error) throw error
   return data.name
 }
+

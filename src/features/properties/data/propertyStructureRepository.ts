@@ -30,54 +30,36 @@ export type PropertyStructure = {
   units: PropertyUnit[]
 }
 
-const emptyStructure: PropertyStructure = {
-  buildings: [],
-  floors: [],
-  units: [],
+// Stable, bounded pages prevent PostgREST's row limit from undercounting large inventories.
+async function allPages<T>(query: (from:number,to:number)=>PromiseLike<{data:unknown;error:unknown}>):Promise<T[]>{
+  const items:T[]=[]
+  const pageSize=200
+  for(let offset=0;;offset+=pageSize){
+    const {data,error}=await query(offset,offset+pageSize-1)
+    if(error)throw error
+    const rows=(data??[]) as T[]
+    items.push(...rows)
+    if(rows.length<pageSize)return items
+  }
 }
-
-export async function fetchPropertyStructure(propertyId: string): Promise<PropertyStructure> {
-  const { data: buildings, error: buildingsError } = await supabase
-    .from('buildings')
-    .select('id, property_id, name, sort_order')
-    .eq('property_id', propertyId)
-    .is('deleted_at', null)
-    .order('sort_order')
-    .order('name')
-
-  if (buildingsError) throw buildingsError
-  if (!buildings?.length) return { ...emptyStructure }
-
-  const buildingIds = buildings.map(building => building.id)
-  const { data: floors, error: floorsError } = await supabase
-    .from('floors')
-    .select('id, building_id, name, floor_number, sort_order')
-    .in('building_id', buildingIds)
-    .is('deleted_at', null)
-    .order('sort_order')
-    .order('floor_number')
-
-  if (floorsError) throw floorsError
-  if (!floors?.length) {
-    return { buildings: buildings as PropertyBuilding[], floors: [], units: [] }
-  }
-
-  const floorIds = floors.map(floor => floor.id)
-  const { data: units, error: unitsError } = await supabase
-    .from('units')
-    .select('id, floor_id, name, position, status, default_rent_amount')
-    .in('floor_id', floorIds)
-    .is('deleted_at', null)
-    .neq('status', 'deleted')
-    .order('position')
-
-  if (unitsError) throw unitsError
-
-  return {
-    buildings: buildings as PropertyBuilding[],
-    floors: floors as PropertyFloor[],
-    units: (units ?? []) as PropertyUnit[],
-  }
+function batches(ids:string[]){
+  const result:string[][]=[]
+  for(let i=0;i<ids.length;i+=80)result.push(ids.slice(i,i+80))
+  return result
+}
+export async function fetchPropertyStructure(propertyId:string):Promise<PropertyStructure>{
+  const buildings=await allPages<PropertyBuilding>((from,to)=>supabase.from('buildings')
+    .select('id, property_id, name, sort_order').eq('property_id',propertyId).is('deleted_at',null)
+    .order('sort_order').order('name').order('id').range(from,to))
+  const floors:PropertyFloor[]=[]
+  for(const ids of batches(buildings.map(b=>b.id)))floors.push(...await allPages<PropertyFloor>((from,to)=>supabase.from('floors')
+    .select('id, building_id, name, floor_number, sort_order').in('building_id',ids).is('deleted_at',null)
+    .order('sort_order').order('floor_number').order('id').range(from,to)))
+  const units:PropertyUnit[]=[]
+  for(const ids of batches(floors.map(f=>f.id)))units.push(...await allPages<PropertyUnit>((from,to)=>supabase.from('units')
+    .select('id, floor_id, name, position, status, default_rent_amount').in('floor_id',ids).is('deleted_at',null)
+    .neq('status','deleted').order('position').order('id').range(from,to)))
+  return {buildings,floors,units}
 }
 
 export async function addPropertyBuilding(propertyId: string, name: string): Promise<void> {
@@ -183,4 +165,5 @@ export async function addPropertyUnit(
   })
   if (error) throw error
 }
+
 

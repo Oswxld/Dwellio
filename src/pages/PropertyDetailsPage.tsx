@@ -1,209 +1,88 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-
-import PageSkeleton from '../components/loading/PageSkeleton'
+import Icon from '../components/WorkspaceIcon'
 import BillingServicesPanel from '../features/billing/components/BillingServicesPanel'
 import PropertyInventoryPanel from '../features/properties/components/PropertyInventoryPanel'
 import { fetchPropertyStructure, type PropertyStructure } from '../features/properties/data/propertyStructureRepository'
 import { fetchBillingServicesManagerData } from '../features/billing/data/billingServicesRepository'
 import type { BillingServicesManagerData } from '../features/billing/data/billingServicesRepository'
-import {
-  fetchOrganizationProperty,
-  type OrganizationProperty,
-} from '../features/properties/data/propertiesRepository'
+import { fetchOrganizationProperty, type OrganizationProperty } from '../features/properties/data/propertiesRepository'
+import { PropertyLoading, PropertyStatus, StateCard, propertyLocation } from '../features/properties/components/propertyUi'
+import '../features/properties/properties-stitch.css'
 
-type PropertyDetailsPageProps = {
-  organizationId: string
+function nairobiMonthStart(){
+  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit'}).formatToParts(new Date())
+  return parts.find(p=>p.type==='year')?.value+'-'+parts.find(p=>p.type==='month')?.value+'-01'
 }
-
-function nairobiMonthStart() {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Africa/Nairobi',
-    year: 'numeric',
-    month: '2-digit',
-  }).formatToParts(new Date())
-  const year = parts.find(part => part.type === 'year')?.value
-  const month = parts.find(part => part.type === 'month')?.value
-  const fallback = new Date()
-  return `${year ?? fallback.getFullYear()}-${month ?? String(fallback.getMonth() + 1).padStart(2, '0')}-01`
+export default function PropertyDetailsPage({organizationId}:{organizationId:string}){
+  const {propertyId}=useParams<{propertyId:string}>()
+  return <PropertyWorkspace key={organizationId+':'+propertyId} organizationId={organizationId} propertyId={propertyId??''}/>
 }
-
-function propertyLocation(property: OrganizationProperty) {
-  const places = [property.address, property.city, property.county]
-    .filter((value): value is string => Boolean(value?.trim()))
-  return [...new Set(places)].join(' · ') || 'Location not added'
-}
-
-export default function PropertyDetailsPage({ organizationId }: PropertyDetailsPageProps) {
-  const { propertyId } = useParams<{ propertyId: string }>()
-  const location = useLocation()
-  const requestedCreate = new URLSearchParams(location.search).get('create')
-  const initialAction = requestedCreate === 'building' || requestedCreate === 'floor' || requestedCreate === 'unit'
-    ? requestedCreate : undefined
-  const [effectiveFrom, setEffectiveFrom] = useState(nairobiMonthStart)
-  const [property, setProperty] = useState<OrganizationProperty | null>(null)
-  const [managerData, setManagerData] = useState<BillingServicesManagerData | null>(null)
-  const [structure, setStructure] = useState<PropertyStructure | null>(null)
-  const [serviceVersion, setServiceVersion] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [retryKey, setRetryKey] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function load() {
-      setLoading(true)
-      setError('')
-      try {
-        if (!propertyId) {
-          throw new Error('No property was selected.')
-        }
-
-        const selected = await fetchOrganizationProperty(organizationId, propertyId)
-        if (!selected) {
-          throw new Error('Property not found in your organization, or you do not have access to it.')
-        }
-
-        // Fetch the service data for this exact effective date before
-        // removing the page skeleton, so the service list does not flash.
-        const [services, propertyStructure] = await Promise.all([
-          fetchBillingServicesManagerData(propertyId, effectiveFrom),
-          fetchPropertyStructure(propertyId),
-        ])
-        if (cancelled) return
+function PropertyWorkspace({organizationId,propertyId}:{organizationId:string;propertyId:string}){
+  const location=useLocation()
+  const requested=new URLSearchParams(location.search).get('create')
+  const initialAction=requested==='building'||requested==='floor'||requested==='unit'?requested:undefined
+  const [view,setView]=useState<'inventory'|'billing'>(location.hash==='#billing-services'?'billing':'inventory')
+  const [property,setProperty]=useState<OrganizationProperty|null>(null)
+  const [structure,setStructure]=useState<PropertyStructure|null>(null)
+  const [loading,setLoading]=useState(true)
+  const [error,setError]=useState(false)
+  const [retry,setRetry]=useState(0)
+  const [effectiveFrom,setEffectiveFrom]=useState(nairobiMonthStart)
+  const [managerData,setManagerData]=useState<BillingServicesManagerData|null>(null)
+  const [billingLoading,setBillingLoading]=useState(false)
+  const [billingError,setBillingError]=useState(false)
+  const [billingRevision,setBillingRevision]=useState(0)
+  useEffect(()=>{
+    let alive=true
+    setLoading(true);setError(false);setStructure(null)
+    void (async()=>{
+      try{
+        const selected=await fetchOrganizationProperty(organizationId,propertyId)
+        if(!alive)return
+        if(!selected)throw Error('Property unavailable')
         setProperty(selected)
-        setManagerData(services)
-        setStructure(propertyStructure)
-      } catch (caught) {
-        if (cancelled) return
-        setError(caught instanceof Error ? caught.message : 'Unable to load this property.')
-        setManagerData(null)
-        setStructure(null)
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-
-    void load()
-    return () => { cancelled = true }
-  }, [organizationId, propertyId, effectiveFrom, retryKey])
-
-  if (loading) return <PageSkeleton variant="billing" />
-
-  if (error || !property || !managerData || !structure) {
-    return (
-      <div className="min-h-full bg-[#edfdf3] px-4 py-8 sm:px-6">
-        <div className="mx-auto max-w-5xl">
-          <Link to="/properties" className="inline-flex items-center gap-1 text-sm font-semibold text-[#1e6a59]">
-            <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-            Back to properties
-          </Link>
-          <section role="alert" className="mt-5 rounded-2xl border border-[#ba1a1a]/20 bg-white p-7">
-            <h1 className="font-['Newsreader'] text-2xl font-semibold">Could not load property</h1>
-            <p className="mt-2 text-sm text-[#93000a]">{error || 'Billing services could not be loaded.'}</p>
-            <button type="button" onClick={() => setRetryKey(value => value + 1)}
-              className="mt-5 rounded-xl bg-[#10211c] px-5 py-2.5 text-sm font-semibold text-white">Retry</button>
-          </section>
-        </div>
+        const next=await fetchPropertyStructure(propertyId)
+        if(alive)setStructure(next)
+      }catch{if(alive)setError(true)}
+      finally{if(alive)setLoading(false)}
+    })()
+    return()=>{alive=false}
+  },[organizationId,propertyId,retry])
+  useEffect(()=>{
+    if(initialAction)setView('inventory')
+    else if(location.hash==='#billing-services')setView('billing')
+  },[initialAction,location.hash])
+  // Billing access/fetch errors must not hide the user's property inventory.
+  useEffect(()=>{
+    if(view!=='billing'||!property)return
+    let alive=true
+    setManagerData(null);setBillingLoading(true);setBillingError(false)
+    void fetchBillingServicesManagerData(propertyId,effectiveFrom).then(data=>{if(alive)setManagerData(data)}).catch(()=>{if(alive)setBillingError(true)}).finally(()=>{if(alive)setBillingLoading(false)})
+    return()=>{alive=false}
+  },[view,propertyId,property,effectiveFrom,billingRevision])
+  const back=<Link className="ps-back" to="/properties"><Icon name="arrow_back"/> Back to Properties</Link>
+  if(loading)return <div className="properties-stitch">{back}<PropertyLoading/></div>
+  if(error||!property||!structure)return <div className="properties-stitch">{back}<StateCard icon="cloud_off" title={property?'Couldn’t load '+property.name:'Could not load property'} description="We couldn’t fetch the buildings and units for this property right now. Please try again." error><button className="ps-button ps-primary" onClick={()=>setRetry(v=>v+1)}><Icon name="refresh"/> Retry</button><Link className="ps-button ps-secondary" to="/properties">Back to Properties</Link></StateCard></div>
+  const occupied=structure.units.filter(u=>u.status==='occupied').length
+  return <div className="properties-stitch">
+    {back}
+    <div className="ps-header ps-workspace-header">
+      <div>
+        <nav className="ps-crumb" aria-label="Property breadcrumb"><Link to="/properties">Properties</Link><span>/</span><span>{property.name}</span></nav>
+        <div className="ps-title-row"><h1>{property.name}</h1><PropertyStatus status={property.status}/></div>
+        <p>{propertyLocation(property)} · {structure.buildings.length} buildings · {structure.units.length} units</p>
+        <p className="ps-mobile-occupancy-summary">{occupied} of {structure.units.length} occupied</p>
       </div>
-    )
-  }
-
-  return (
-    <div className="min-h-full bg-[#edfdf3] px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1450px] space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-xs font-semibold">
-            <Link to="/properties" className="text-[#1e6a59] hover:underline">Properties</Link>
-            <span className="material-symbols-outlined text-[14px] text-[#9aaba1]">chevron_right</span>
-            <span className="truncate text-[#424845]">{property.name}</span>
-          </nav>
-          <Link to="/properties" className="inline-flex items-center gap-1 rounded-xl border border-[#dcece2] bg-white px-4 py-2 text-xs font-semibold text-[#1e6a59] shadow-sm hover:bg-[#e7f7ee]">
-            <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-            Back to properties
-          </Link>
-        </div>
-
-        <header className="rounded-2xl border border-[#dcece2] bg-white p-6 shadow-[0_14px_40px_rgba(16,33,28,0.05)] sm:p-7">
-          <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex items-start gap-4">
-              <span className="material-symbols-outlined rounded-2xl bg-[#e7f7ee] p-3 text-[32px] text-[#1e6a59]">apartment</span>
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#1e6a59]">Property workspace</div>
-                <h1 className="mt-1 font-['Newsreader'] text-3xl font-semibold text-[#111e19] sm:text-4xl">{property.name}</h1>
-                <p className="mt-2 flex items-start gap-1 text-sm text-[#737875]">
-                  <span className="material-symbols-outlined text-[18px]">location_on</span>
-                  {propertyLocation(property)}
-                </p>
-                <div className="mt-3">
-                  <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${
-                    property.status === 'active'
-                      ? 'bg-[#a8f1db]/50 text-[#005142]'
-                      : 'bg-[#dcece2] text-[#5c7267]'
-                  }`}>
-                    {property.status === 'under_maintenance' ? 'Under maintenance' : property.status === 'active' ? 'Active' : 'Inactive'}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <Link
-              to="/properties"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#e7f7ee] px-4 py-2.5 text-sm font-semibold text-[#1e6a59] transition hover:bg-[#d8eddf]"
-            >
-              <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-              All properties
-            </Link>
-          </div>
-        </header>
-
-        <PropertyInventoryPanel
-          initialAction={initialAction}
-          key={property.id}
-          propertyId={property.id}
-          initialData={structure}
-          onUnitAdded={async () => {
-            const updated = await fetchBillingServicesManagerData(property.id, effectiveFrom)
-            setManagerData(updated)
-            setServiceVersion(value => value + 1)
-          }}
-        />
-
-        <section className="flex flex-col gap-4 rounded-2xl border border-[#dcece2] bg-white px-5 py-4 shadow-[0_10px_28px_rgba(16,33,28,0.04)] sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.15em] text-[#1e6a59]">Billing service configuration</div>
-            <h2 className="mt-1 font-semibold text-[#111e19]">Rate effective date</h2>
-            <p className="mt-1 max-w-xl text-xs leading-5 text-[#424845]">
-              Choose the effective-from date to use when creating or updating billing service rates.
-              The same services are used by the Billing module.
-            </p>
-          </div>
-          <label className="flex w-full flex-col gap-1 sm:w-auto sm:min-w-[220px]">
-            <span className="text-[10px] font-bold uppercase tracking-wide text-[#737875]">Effective from</span>
-            <input
-              type="date"
-              aria-label="Billing service rate effective from"
-              value={effectiveFrom}
-              onChange={event => {
-                if (event.target.value) setEffectiveFrom(event.target.value)
-              }}
-              className="w-full rounded-xl border border-[#dcece2] bg-[#edfdf3] px-3 py-2 text-sm font-semibold text-[#111e19] outline-none focus:border-[#1e6a59] focus:ring-2 focus:ring-[#1e6a59]/15"
-            />
-          </label>
-        </section>
-
-        <BillingServicesPanel
-          key={`${property.id}:${effectiveFrom}:${serviceVersion}`}
-          propertyId={property.id}
-          effectiveFrom={effectiveFrom}
-          effectiveDate={effectiveFrom}
-          initialData={managerData}
-          onChanged={async () => {
-            // BillingServicesPanel already refreshes its own data after saving.
-            // There is no monthly billing dashboard to refresh in Properties.
-          }}
-        />
+      <div className="ps-view-switch" role="group" aria-label="Property workspace section">
+        <button type="button" className={'ps-button '+(view==='inventory'?'ps-primary':'ps-secondary')} aria-pressed={view==='inventory'} onClick={()=>setView('inventory')}><Icon name="layers"/> Property structure</button>
+        <button type="button" className={'ps-button '+(view==='billing'?'ps-primary':'ps-secondary')} aria-pressed={view==='billing'} onClick={()=>setView('billing')}><Icon name="receipt_long"/> Billing services</button>
       </div>
     </div>
-  )
+    {view==='inventory'?<PropertyInventoryPanel key={propertyId} propertyId={propertyId} organizationId={organizationId} propertyStatus={property.status} initialAction={initialAction} initialData={structure}
+      onStructureChanged={next=>{setStructure(next);setBillingRevision(v=>v+1)}}/>:<div className="ps-billing-view">
+      <section className="ps-surface ps-effective-date"><div><h2>Rate effective date</h2><p>Choose the effective-from date for billing service rates.</p></div><label>Effective from<input type="date" aria-label="Billing service rate effective from" value={effectiveFrom} onChange={e=>e.target.value&&setEffectiveFrom(e.target.value)}/></label></section>
+      {billingLoading?<PropertyLoading label="Loading billing services…"/>:billingError||!managerData?<StateCard icon="cloud_off" title="Could not load billing services" description="The property inventory remains available. Retry loading the billing service configuration." error><button className="ps-button ps-primary" onClick={()=>setBillingRevision(v=>v+1)}>Retry</button></StateCard>:<BillingServicesPanel key={propertyId+':'+effectiveFrom+':'+billingRevision} propertyId={propertyId} effectiveFrom={effectiveFrom} effectiveDate={effectiveFrom} initialData={managerData} onChanged={async()=>{}}/>}
+    </div>}
+  </div>
 }

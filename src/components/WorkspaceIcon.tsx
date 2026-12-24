@@ -23,6 +23,18 @@ const icons:Record<string,ReactNode>={
   expand_less:<path d="m6 15 6-6 6 6"/>,
   expand_more:<path d="m6 9 6 6 6-6"/>,
   warning:<><path d="m12 3 10 18H2L12 3Z"/><path d="M12 9v5m0 3h.01"/></>,
+  search:<><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></>,
+  search_off:<><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5M4 4l13 13"/></>,
+  arrow_back:<path d="M20 12H4m7-7-7 7 7 7"/>,
+  arrow_forward:<path d="M4 12h16m-7-7 7 7-7 7"/>,
+  check_circle:<><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></>,
+  pause_circle:<><circle cx="12" cy="12" r="9"/><path d="M10 8v8m4-8v8"/></>,
+  build:<><path d="M14 4a6 6 0 0 0-7 7L3 15a3 3 0 0 0 4 4l4-4a6 6 0 0 0 7-7l-4 4-3-3 3-5Z"/></>,
+  door_open:<><path d="M4 21h16M7 21V3l9 3v15M12 12h1"/></>,
+  person:<><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></>,
+  event_available:<><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5 3 3 5-5"/></>,
+  tune:<><path d="M3 6h18M3 12h18M3 18h18"/><circle cx="8" cy="6" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="18" r="2" fill="white"/></>,
+  close:<path d="m5 5 14 14M5 19 19 5"/>,
   cloud_off:<><path d="M3 3l18 18M7 7a6 6 0 0 1 11 1 5 5 0 0 1 2 9M5 10a5 5 0 0 0 0 10h11"/></>,
 }
 export default function WorkspaceIcon({name,className=''}:{name:string;className?:string}){
