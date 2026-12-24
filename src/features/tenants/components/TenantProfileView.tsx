@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import TenantContactSheet from './TenantContactSheet'
 import MoveOutSuite from './MoveOutSuite'
 import { residentTenancies } from '../data/tenantProfilePresentation'
 import { ResidentHeader, ResidentOverview, ResidentLeaseDetails, ResidentHistory, NoCurrentTenancy, residentTabs, type ResidentTab as Tab } from './ResidentProfileSections'
 import AccountStatementPanel from '../../finance/AccountStatementPanel'
 import {
-  decideMoveOutRequest, updateTenantContactDetails,
-  type TenantProfile, type TenantMoveOutRequest, type TenantInvoice,
+  decideMoveOutRequest,
+  type TenantProfile, type TenantMoveOutRequest, type TenantInvoice, type TenantRecord,
 } from '../data/tenantManagementRepository'
 import {
   Icon, Detail, SectionHeading, Status,
@@ -17,6 +18,7 @@ type Props = {
   organizationId: string
   profile: TenantProfile
   onRefresh: () => void
+  onContactSaved?: (contact:Pick<TenantRecord,'full_name'|'email'|'phone'>) => void
 }
 
 function InvoiceRow({ invoice }: { invoice: TenantInvoice }) {
@@ -65,7 +67,7 @@ function InvoiceRow({ invoice }: { invoice: TenantInvoice }) {
   )
 }
 
-export default function TenantProfileView({ organizationId, profile, onRefresh }: Props) {
+export default function TenantProfileView({ organizationId, profile, onRefresh, onContactSaved }: Props) {
   const [searchParams,setSearchParams] = useSearchParams()
   const fromUrl = searchParams.get('view')
   const tab:Tab = residentTabs.some(t => t.id === fromUrl) ? fromUrl as Tab : 'overview'
@@ -74,10 +76,6 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
   const requests = profile.requests
   const pending = requests.filter(r => r.status === 'pending')
   const [editOpen, setEditOpen] = useState(false)
-  const [editName, setEditName] = useState('')
-  const [editEmail, setEditEmail] = useState('')
-  const [editPhone, setEditPhone] = useState('')
-  const [editing, setEditing] = useState(false)
   const [reviewRequest, setReviewRequest] = useState<TenantMoveOutRequest | null>(null)
   const [reviewDecision, setReviewDecision] = useState<'accepted'|'declined'>('accepted')
   const [reviewReason, setReviewReason] = useState('')
@@ -86,29 +84,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
   const [success,setSuccess] = useState('')
 
   function setTab(next:Tab) { setSearchParams({view:next}) }
-  function startEdit() {
-    setEditName(profile.tenant.full_name)
-    setEditEmail(profile.tenant.email ?? '')
-    setEditPhone(profile.tenant.phone)
-    setModalError('')
-    setEditOpen(true)
-  }
-  async function submitEdit(event: React.FormEvent) {
-    event.preventDefault()
-    if (editing) return
-    setEditing(true)
-    setModalError('')
-    try {
-      await updateTenantContactDetails(organizationId,profile.tenant.id,{
-        full_name:editName,email:editEmail,phone:editPhone,
-      })
-      setEditOpen(false)
-      setSuccess('Tenant contact details updated.')
-      onRefresh()
-    } catch(error) {
-      setModalError(error instanceof Error ? error.message : 'Unable to save changes.')
-    } finally { setEditing(false) }
-  }
+  function startEdit() { setSuccess('');setEditOpen(true) }
   function startReview(request:TenantMoveOutRequest,decision:'accepted'|'declined') {
     setReviewRequest(request)
     setReviewDecision(decision)
@@ -139,7 +115,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
   return (
     <div className="rp-page">
       <ResidentHeader profile={profile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab}/>
-      {success && <div role="status" className="ts-toast-inline"><Icon name="check_circle"/>{success}</div>}
+      {success && <div role="status" className="ts-toast-inline"><Icon name="check_circle"/>{success}<button type="button" className="ts-icon-button" aria-label="Dismiss notification" onClick={()=>setSuccess('')}><Icon name="close"/></button></div>}
       {tab === 'overview' && <ResidentOverview profile={profile} organizationId={organizationId} lease={lease} onEdit={startEdit} onReview={()=>setTab('requests')}/>}
 
       {tab === 'invoices' && (
@@ -199,26 +175,12 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
 
       {tab === 'history' && <ResidentHistory profile={profile}/>}
 
-      {editOpen && (
-        <div className="ts-modal-shade">
-          <form onSubmit={e => void submitEdit(e)} className="ts-modal" role="dialog" aria-modal="true" aria-label="Edit tenant details">
-            <div className="ts-modal-heading"><span className="ts-card-icon"><Icon name="edit"/></span><div><p className="ts-eyebrow">Resident information</p><h2>Edit tenant details</h2></div>
-              <button type="button" className="ts-icon-button" onClick={() => setEditOpen(false)} disabled={editing} aria-label="Close"><Icon name="close"/></button>
-            </div>
-            <p className="ts-muted-note">Update contact details only. Identification and lease terms will not change.</p>
-            <div className="ts-form-stack">
-              <label>Full name<input required minLength={2} maxLength={150} value={editName} onChange={e=>setEditName(e.target.value)}/></label>
-              <label>Email (optional)<input type="email" value={editEmail} onChange={e=>setEditEmail(e.target.value)}/></label>
-              <label>Phone<input type="tel" required minLength={7} maxLength={30} value={editPhone} onChange={e=>setEditPhone(e.target.value)}/></label>
-            </div>
-            {modalError && <p role="alert" className="ts-form-error">{modalError}</p>}
-            <div className="ts-modal-actions">
-              <button type="button" className="ts-button ts-button--secondary" onClick={()=>setEditOpen(false)} disabled={editing}>Cancel</button>
-              <button type="submit" className="ts-button ts-button--primary" disabled={editing}>{editing?'Saving…':'Save changes'}</button>
-            </div>
-          </form>
-        </div>
-      )}
+      {editOpen && <TenantContactSheet organizationId={organizationId} tenant={profile.tenant}
+        context={profile.tenant.full_name+(lease?' · Unit '+lease.unitName:'')}
+        onClose={()=>setEditOpen(false)} onSaved={contact=>{
+          setEditOpen(false);setSuccess('Tenant contact details updated.')
+          if(onContactSaved)onContactSaved(contact);else onRefresh()
+        }}/>}
 
       {reviewRequest && (
         <div className="ts-modal-shade">

@@ -1,0 +1,6 @@
+# Phase 16O — Stitch 14: tenant contact and portal access
+- Responsive right-hand native dialog (full-width on small screens), contact validation and saving/error states, scoped contact-only update and verified returned values with dismissible success feedback.
+- Portal summary and management sheet: unprovisioned, active, password-change-required, suspended, locked, loading, failed and denied states. Existing server-side membership checks and audit/session revocation remain unchanged.
+- Explicit sensitive action confirmations; UI prevents duplicate submissions; failures of uncertain outcome require loading current account status before another mutation. Password receipts are held only in component state, masked by default, and cleared on exit. Copy success is shown only after clipboard confirmation.
+- The existing status RPC does not expose last sign-in date, lock timestamp, or exact failed-attempt count; display unavailable rather than inventing values. No migration or live account changes.
+- Verification: `node supabase/dwellio_v2/tests/phase16o_tenant_access.mjs`, plus 16K, 16M render/validation, 16N tests and build. Mocked and static-render tests only; no browser/live-service acceptance test in this environment.

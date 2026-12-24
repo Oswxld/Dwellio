@@ -19,6 +19,10 @@ export type CredentialReceipt = {
 export type ManagedTenantAction = 'status' | 'provision' | 'reset' | 'suspend' | 'activate' | 'revoke_sessions'
 export const managedUsernamePattern = /^[a-z0-9][a-z0-9._-]{2,63}$/
 
+export class ManagedTenantRequestError extends Error {
+  constructor(message:string, public readonly status:number|null) { super(message);this.name='ManagedTenantRequestError' }
+}
+
 // Only the landlord's authenticated access token reaches the Edge gateway.
 // The gateway uses its server-only service role after verifying membership.
 export async function invokeManagedTenant<T>(body: Record<string, unknown>): Promise<T> {
@@ -36,7 +40,7 @@ export async function invokeManagedTenant<T>(body: Record<string, unknown>): Pro
         if (typeof payload?.error === 'string') message = payload.error
       } catch { /* use the generic message */ }
     }
-    throw new Error(message)
+    throw new ManagedTenantRequestError(message,error.context instanceof Response?error.context.status:null)
   }
   if (!data) throw new Error('The server returned no account details.')
   return data
@@ -53,3 +57,4 @@ export async function getTenantOrganizationCode(organizationId: string): Promise
   if (error || typeof data?.slug !== 'string') throw new Error('Could not load the organization login code.')
   return data.slug
 }
+

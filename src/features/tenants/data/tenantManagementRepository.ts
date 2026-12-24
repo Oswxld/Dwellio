@@ -1,3 +1,4 @@
+import { normalizeTenantContact } from './tenantContactValidation'
 import { maskIdentification } from './tenantProfilePresentation'
 import { supabase } from '../../../lib/supabase'
 import { fetchOrganizationName, fetchOrganizationProperties } from '../../properties/data/propertiesRepository'
@@ -406,23 +407,19 @@ export async function updateTenantContactDetails(
   organizationId: string,
   tenantId: string,
   input: { full_name: string; email: string; phone: string },
-): Promise<void> {
-  const fullName = input.full_name.trim()
-  const email = input.email.trim().toLowerCase()
-  const phone = input.phone.trim()
-  if (fullName.length < 2 || fullName.length > 150) throw new Error('Enter a valid full name.')
-  if (email && !/^\S+@\S+\.\S+$/.test(email)) throw new Error('Enter a valid email address.')
-  if (phone.length < 7 || phone.length > 30) throw new Error('Enter a valid phone number.')
-
+): Promise<Pick<TenantRecord,'full_name'|'email'|'phone'>> {
+  const contact = normalizeTenantContact(input)
   const { data, error } = await supabase
     .from('tenants')
-    .update({ full_name: fullName, email: email || null, phone })
+    .update(contact)
     .eq('id', tenantId)
     .eq('organization_id', organizationId)
     .is('deleted_at', null)
-    .select('id')
-  if (error) throw error
-  if (!data?.length) {
-    throw new Error('Tenant details could not be updated. Check your organization permissions.')
+    .select('id,full_name,email,phone')
+  if (error) throw new Error(error.message || 'Could not save contact details.')
+  if (data?.length !== 1 || data[0].id !== tenantId || typeof data[0].full_name !== 'string' ||
+      typeof data[0].phone !== 'string' || (data[0].email !== null && typeof data[0].email !== 'string')) {
+    throw new Error('Tenant details could not be verified. Check your organization permissions.')
   }
+  return {full_name:data[0].full_name,email:data[0].email,phone:data[0].phone}
 }

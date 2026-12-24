@@ -125,7 +125,7 @@ export function ResidentOverview({profile,organizationId,lease,onEdit,onReview}:
         </Card>
       </div>
     </div>
-    <TenantAccountPanel organizationId={organizationId} tenantId={profile.tenant.id} onUsernameChange={setUsername}/>
+    <TenantAccountPanel organizationId={organizationId} tenantId={profile.tenant.id} onUsernameChange={setUsername} residentName={profile.tenant.full_name} unitContext={lease?lease.propertyName+' · Unit '+lease.unitName:'No active unit assignment'}/>
   </>
 }
 
