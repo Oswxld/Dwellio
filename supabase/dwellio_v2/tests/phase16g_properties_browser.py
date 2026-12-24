@@ -87,6 +87,8 @@ try:
         expect(page.get_by_label('Existing building')).to_have_value('b2')
         page.get_by_role('dialog').get_by_role('button',name='Close').click()
         page.get_by_role('heading',name='Third floor has 0 units').locator('..').get_by_role('button',name='Add units').click()
+        expect(page.get_by_role('dialog').get_by_text('SKL Plaza → Block A → Third floor')).to_be_visible()
+        page.get_by_role('dialog').get_by_role('button',name='Back',exact=True).click()
         expect(page.get_by_role('dialog').get_by_role('combobox',name='Floor',exact=True)).to_have_value('f2')
         page.get_by_role('dialog').get_by_role('button',name='Close').click()
         state['fail']=True

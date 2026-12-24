@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict'
+import {parseRent,validateBuilderLocation,validateBuilderUnits} from '../../../src/features/properties/data/propertyBuilderValidation.ts'
+const structure={buildings:[{id:'b1',name:'Block A'},{id:'b2',name:'Block B'}],floors:[{id:'f1',building_id:'b1',name:'Ground',floor_number:0},{id:'f2',building_id:'b2',name:'First',floor_number:1}],units:[{id:'u1',floor_id:'f1',name:'A01'},{id:'u2',floor_id:'f2',name:'A02'}]}
+for(const [raw,expected] of [['',null],['  ',null],['0',0],['18,500.00',18500],['9999999999.99',9999999999.99],['001.20',1.2]])assert.equal(parseRent(raw),expected)
+for(const raw of ['-1','1e3','1,00','3.001','10000000000','NaN','Infinity','+5','0x10','10,00.50'])assert(Number.isNaN(parseRent(raw)),raw)
+const base={kind:'building',buildingName:'Block C',buildingId:'b1',floorName:'Ground',floorNumber:'0',floorId:'f1'}
+assert.deepEqual(validateBuilderLocation(structure,base),{})
+assert(validateBuilderLocation(structure,{...base,buildingName:' block a '}).buildingName)
+assert(validateBuilderLocation(structure,{...base,floorNumber:'1.2'}).floorNumber)
+assert(validateBuilderLocation(structure,{...base,floorNumber:'2147483648'}).floorNumber)
+assert(validateBuilderLocation(structure,{...base,kind:'floor'}).floorNumber)
+assert.deepEqual(validateBuilderLocation(structure,{...base,kind:'floor',floorNumber:'2'}),{})
+assert(validateBuilderLocation(structure,{...base,kind:'units',floorId:'f2'}).floorId)
+assert.deepEqual(validateBuilderLocation(structure,{...base,kind:'units'}),{})
+const unit=(key,name,rent='')=>({key,name,rent})
+let r=validateBuilderUnits(structure,'units','f1',[unit(1,' a01 '),unit(2,'A02','0'),unit(3,'A03','-1'),unit(4,'a03'),unit(5,' '),unit(6,'A04','18,500.00')])
+assert(r.issues[1].name.includes('already exists'))
+assert(!r.issues[2])
+assert(r.issues[3].name&&r.issues[3].rent)
+assert(r.issues[4].name)
+assert(r.issues[5].name)
+assert.deepEqual(r.values[5],{name:'A04',defaultRent:18500})
+r=validateBuilderUnits(structure,'building','f1',[unit(1,'A01'),unit(2,'A02','0')])
+assert.deepEqual(r.issues,{})
+assert.deepEqual(r.values,[{name:'A01',defaultRent:null},{name:'A02',defaultRent:0}])
+console.log('PASS builder validation: KSh formatting/range, scoped existing names, duplicate drafts, cross-building floor, integer/duplicate floor number, blank rent vs zero')

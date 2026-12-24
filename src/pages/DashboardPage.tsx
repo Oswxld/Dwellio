@@ -264,8 +264,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
             <div className="quick-add-menu-header"><strong>Create new</strong><button type="button" aria-label="Close add menu" onClick={()=>setQuickAddOpen(false)}>×</button></div>
             <div className="quick-add-list">{quickActions.map(action=><button key={action.label} type="button" className="quick-add-item" onClick={()=>{
               setQuickAddOpen(false)
-              if(action.kind==='floor')navigate('/properties?create=floor')
-              else if(action.kind)setQuickAddKind(action.kind)
+              if(action.kind)setQuickAddKind(action.kind)
               else if(action.href)navigate(action.href)
             }}><span className="quick-add-item-icon"><Icon name={action.icon}/></span><span className="quick-add-item-copy"><strong>{action.label}</strong><small>{action.description}</small></span><Icon name="chevron_right"/></button>)}</div>
           </div>}
@@ -367,7 +366,7 @@ export default function DashboardPage({ user, organizationId }: Props) {
         </>}
       </section>
       <section className="clay-card dashboard-notices"><div><h2>{noticeLoading||noticeCount===null?'Move-out notices':noticeCount===0?'No pending notices':`${number(noticeCount)} notice${noticeCount===1?'':'s'} to review`}</h2><p>{noticeLoading?'Checking move-out notices…':noticeCount===null?'Notice count unavailable.':noticeCount===0?'No pending move-out requests.':'Review tenant move-out requests and manage upcoming vacancies.'}</p>{!!summary?.unavailable_units&&<p>{number(summary.unavailable_units)} unavailable units · review property inventory.</p>}</div><button type="button" className="ghost-button" onClick={()=>navigate('/tenants')}>Review tenants →</button></section>
-      {canCreate&&quickAddKind&&<DashboardQuickAddFlow key={quickAddKind} kind={quickAddKind} organizationId={organizationId} onClose={()=>setQuickAddKind(null)} onCreated={()=>{refreshPortfolio();refreshFinance()}}/>}
+      {quickAddKind&&<DashboardQuickAddFlow key={quickAddKind} kind={quickAddKind} organizationId={organizationId} onClose={()=>setQuickAddKind(null)} onCreated={()=>{refreshPortfolio();refreshFinance()}}/>}
     </div>
   )
 }
