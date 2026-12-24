@@ -12,7 +12,7 @@ export type UnitReadingHistory = {
   meterId: string
   meterSerial: string
   date: string
-  value: number
+  value: number | null
   type: string
   cycleId: string | null
   cycleLabel: string | null
@@ -50,6 +50,7 @@ export type UnitBillingBreakdown = {
   services: UnitServiceUsage[]
   selectedCycle: UnitBillingCycle | null
   invoiceNumber: string | null
+  hasUnitBillingRecords: boolean
 }
 
 type Meter = {
@@ -176,7 +177,7 @@ export async function fetchUnitBillingBreakdown(
   const serviceIds = services.map(service => service.id)
   const meterIds = meters.map(meter => meter.id)
 
-  const [ratesResult, readingsResult, draftsResult] = await Promise.all([
+  const [ratesResult, readingsResult, draftsResult, anyDraftResult] = await Promise.all([
     serviceIds.length
       ? supabase.from('billing_service_rates')
         .select('service_id, rate, effective_from, effective_to')
@@ -196,10 +197,17 @@ export async function fetchUnitBillingBreakdown(
         .eq('billing_cycle_id', selectedCycle.id)
         .neq('status', 'cancelled')
       : Promise.resolve({ data: [] as { id: string }[], error: null }),
+    // A property-wide cycle is not proof that a newly added unit has billing records.
+    // Only inspect existence; do not create a draft or infer an invoice.
+    cycles.length
+      ? supabase.from('bill_drafts').select('id').eq('unit_id', unitId)
+        .neq('status', 'cancelled').limit(1)
+      : Promise.resolve({ data: [] as { id: string }[], error: null }),
   ])
   if (ratesResult.error) throw ratesResult.error
   if (readingsResult.error) throw readingsResult.error
   if (draftsResult.error) throw draftsResult.error
+  if (anyDraftResult.error) throw anyDraftResult.error
 
   const rates = (ratesResult.data ?? []) as Rate[]
   const readings = (readingsResult.data ?? []) as Reading[]
@@ -264,7 +272,7 @@ export async function fetchUnitBillingBreakdown(
         meterId: meter.id,
         meterSerial: meter.serial_number,
         date: reading.reading_date,
-        value: numeric(reading.value) ?? 0,
+        value: numeric(reading.value),
         type: reading.reading_type,
         cycleId: reading.billing_cycle_id,
         cycleLabel: reading.billing_cycle_id
@@ -344,5 +352,7 @@ export async function fetchUnitBillingBreakdown(
     }
   })
 
-  return { cycles, services: mapped, selectedCycle, invoiceNumber }
+  return { cycles, services: mapped, selectedCycle, invoiceNumber,
+    hasUnitBillingRecords: Boolean(anyDraftResult.data?.length || readings.some(reading => reading.reading_type === 'periodic')) }
 }
+

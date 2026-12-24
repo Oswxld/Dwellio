@@ -95,6 +95,18 @@ export default function PropertyInventoryPanel({propertyId,organizationId,proper
   function unitButton(u:PropertyUnit){return <button type="button" key={u.id} className={'ps-unit-row'+(selectedId===u.id?' selected':'')} aria-pressed={selectedId===u.id} aria-label={'View unit '+u.name} onClick={()=>selectUnit(u)}>
     <span className="ps-unit-main"><Icon name="door_open"/><span><strong>{u.name}</strong>{residents[u.id]&&<small>{residents[u.id]?.fullName}</small>}</span></span><UnitStatus status={u.status}/><Icon name="chevron_right"/>
   </button>}
+  // Keep the nearby floor's units visible on desktop while the audit pane is open.
+  // Mobile uses the same detail content without duplicating the unit list.
+  if(meterOpen&&selected){
+    const neighbours=structure.units.filter(u=>u.floor_id===selected.floor_id)
+    return <div className="ub-workspace">
+      <aside className="ps-surface ub-floor-list" aria-label="Units on selected floor">
+        <header><h2>{selectedBuilding?.name} · {selectedFloor?.name}</h2><p>{neighbours.length} units</p></header>
+        {neighbours.map(u=><button type="button" key={u.id} aria-pressed={u.id===selected.id} className={'ub-floor-unit'+(u.id===selected.id?' selected':'')} onClick={()=>setSelectedId(u.id)}><Icon name="door_open"/><span><strong>{u.name}</strong><small>{u.default_rent_amount===null?'Rent not set':money(u.default_rent_amount)}</small></span><Icon name="chevron_right"/></button>)}
+      </aside>
+      <UnitBillingPanel key={selected.id} propertyId={propertyId} propertyName={property.name} unit={selected} buildingName={selectedBuilding?.name??'Building'} floorName={selectedFloor?.name??'Floor'} onClose={()=>setMeterOpen(false)}/>
+    </div>
+  }
   return <div className="ps-inventory">
     <section className="ps-surface ps-occupancy">
       <div className="ps-occupancy-heading"><div><h2>Occupancy overview</h2><p>{counts.occupied} of {total} units occupied</p></div><strong>{percent}%</strong></div>
@@ -134,7 +146,6 @@ export default function PropertyInventoryPanel({propertyId,organizationId,proper
         <button type="button" className="ps-button ps-secondary" onClick={()=>setMeterOpen(true)}><Icon name="data_usage"/> Meter readings &amp; consumption</button>
       </aside>}
     </div>}
-    {meterOpen&&selected&&<UnitBillingPanel key={selected.id} propertyId={propertyId} unit={selected} buildingName={selectedBuilding?.name??'Building'} floorName={selectedFloor?.name??'Floor'} onClose={()=>setMeterOpen(false)}/>}
     {builder&&<DashboardQuickAddFlow kind={builder.kind} organizationId={organizationId} context={{property,structure,buildingId:builder.buildingId,floorId:builder.floorId}} onClose={()=>{setBuilder(null);clearIntent();void refresh()}} onCreated={result=>saved(result.units_created+' vacant '+(result.units_created===1?'unit':'units')+' created successfully.')}/>}
 
   </div>

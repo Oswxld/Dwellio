@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
-
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import Icon from '../../../components/WorkspaceIcon'
 import type { PropertyUnit } from '../data/propertyStructureRepository'
 import {
   fetchUnitBillingBreakdown,
@@ -7,327 +8,212 @@ import {
   type UnitBillingBreakdown,
   type UnitBillingCycle,
   type UnitMeterUsage,
+  type UnitServiceUsage,
+  type UnitReadingHistory,
 } from '../data/unitBillingRepository'
+import { PropertyLoading, StateCard, UnitStatus } from './propertyUi'
 
 type Props = {
   propertyId: string
+  propertyName: string
   unit: PropertyUnit
   buildingName: string
   floorName: string
   onClose: () => void
 }
 
-function currency(value: number | null) {
-  if (value === null) return '—'
-  return 'KSh ' + value.toLocaleString('en-KE', {
+export function currency(value: number | null) {
+  return value === null ? '—' : 'KSh ' + value.toLocaleString('en-KE', {
     minimumFractionDigits: 2, maximumFractionDigits: 2,
   })
 }
-
 function number(value: number | null) {
-  if (value === null) return '—'
-  return value.toLocaleString('en-KE', { maximumFractionDigits: 3 })
+  return value === null ? '—' : value.toLocaleString('en-KE', { maximumFractionDigits: 3 })
+}
+function monthLabel(date: string) {
+  return new Date(date + 'T12:00:00').toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })
+}
+function shortDate(value: string) {
+  return new Date(value + 'T12:00:00').toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+function cycleLabel(cycle: UnitBillingCycle) {
+  return monthLabel(cycle.period_start) + (['invoiced','sent','closed'].includes(cycle.status) ? ' (Finalised)' : ' (Draft)')
 }
 
-function monthLabel(cycle: UnitBillingCycle) {
-  return new Date(`${cycle.period_start}T12:00:00`)
-    .toLocaleDateString('en-KE', { month: 'long', year: 'numeric' })
+function Badge({kind,label,icon}:{kind:'good'|'warn'|'neutral';label:string;icon:string}){
+  return <span className={'ps-badge ps-'+kind}><Icon name={icon}/>{label}</span>
 }
 
-function historyMonth(value: string | null) {
-  return value ? new Date(`${value}T12:00:00`).toLocaleDateString('en-KE', {
-    month: 'short', year: 'numeric',
-  }) : 'Cycle reading'
+function ChargeStatus({kind}:{kind:UnitServiceUsage['chargeKind']|UnitMeterUsage['amountKind']}){
+  if(kind==='billed')return <Badge kind="good" icon="check_circle" label="Billed"/>
+  if(kind==='draft')return <Badge kind="neutral" icon="receipt_long" label="Draft"/>
+  if(kind==='estimate')return <Badge kind="warn" icon="data_usage" label="Estimated from readings"/>
+  if(kind==='configured')return <Badge kind="neutral" icon="tune" label="Configured · not billed"/>
+  return <Badge kind="warn" icon="warning" label="Unavailable"/>
 }
 
-function shortDate(value: string | null) {
-  if (!value) return '—'
-  return new Date(`${value}T12:00:00`)
-    .toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' })
+function MeterIllustration({reading}:{reading:number|null}){
+  return <svg className="ub-meter-icon" width="48" height="48" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+    <rect x="4" y="18" width="40" height="12" rx="3" fill="#C8D3CC"/>
+    <circle cx="24" cy="24" r="17" fill="#FCFDF9" stroke="#105B4B" strokeWidth="2.5"/>
+    <circle cx="24" cy="24" r="13" fill="#F5F6F1" stroke="#C8D3CC"/>
+    <rect x="15" y="17" width="18" height="6" rx="1.5" fill="#122E29"/>
+    <text x="24" y="21.5" textAnchor="middle" fill="#FCFDF9" fontSize="4.8" fontFamily="Inter, sans-serif" fontWeight="600">{reading!==null&&String(reading).length<=6?String(reading):'—'}</text>
+    <circle cx="24" cy="29" r="3.5" fill="#D9F1E4" stroke="#105B4B"/>
+    <path d="M24 29L26 27" stroke="#C86D51" strokeWidth="1.2" strokeLinecap="round"/>
+  </svg>
+}
+function BillingLink({to,children='Go to Billing'}:{to:string;children?:string}){
+  return <Link className="ps-back ub-link" to={to}>{children}<Icon name="arrow_forward"/></Link>
 }
 
-function amountCaption(kind: UnitMeterUsage['amountKind']) {
-  switch (kind) {
-    case 'billed': return 'Billed calculation'
-    case 'draft': return 'Draft calculation'
-    case 'estimate': return 'Estimated from readings'
-    default: return 'Awaiting readings'
-  }
+function readingType(reading:UnitReadingHistory,cycle:UnitBillingCycle|null){
+  if(reading.type==='opening')return {label:'Opening reading',kind:'neutral' as const,icon:'event_available'}
+  if(cycle&&reading.cycleId===cycle.id)return {label:'Current reading',kind:'good' as const,icon:'data_usage'}
+  if(cycle&&reading.cycleLabel&&reading.cycleLabel<cycle.period_start)return {label:'Previous reading',kind:'neutral' as const,icon:'data_usage'}
+  return {label:'Periodic reading',kind:'neutral' as const,icon:'data_usage'}
 }
-
-function MeterCard({ meter, serviceName }: { meter: UnitMeterUsage; serviceName: string }) {
-  const [historyOpen, setHistoryOpen] = useState(false)
-  return (
-    <article className="rounded-2xl border border-[#dcece2] bg-[#f3fbf6] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-[#737875]">Meter</div>
-          <div className="truncate font-mono text-xs font-semibold text-[#111e19]" title={meter.serial}>{meter.serial}</div>
+export function MeterHistory({meter,serviceName,cycle,unitName,location,billingTo,onBack}:{
+  meter:UnitMeterUsage;serviceName:string;cycle:UnitBillingCycle|null;unitName:string;location:string;billingTo:string;onBack:()=>void
+}){
+  return <section className="ub-detail" aria-label={serviceName+' meter history'}>
+    <button className="ps-back ub-back" type="button" onClick={onBack}><Icon name="arrow_back"/> Back to Unit {unitName}</button>
+    <div className="ub-heading"><div><p className="ub-context">Unit {unitName} · Meter {meter.serial}</p><h1>Meter history</h1><p>{location}</p></div><MeterIllustration reading={meter.current}/></div>
+    {meter.history.length===0?
+      <StateCard icon="data_usage" title="No recorded history" description={'Meter '+meter.serial+' has no readings yet. Once an opening or monthly reading is entered in Billing, it will appear here.'}><BillingLink to={billingTo}/></StateCard>:
+      <>
+        <p>Read-only audit log in descending order. Enter new readings in Billing.</p>
+        <div className="ps-surface ub-history" role="table" aria-label="Meter reading history">
+          <div className="ub-history-head" role="row"><span role="columnheader">Date</span><span role="columnheader">Reading</span><span role="columnheader">Type</span><span role="columnheader">Billing month</span></div>
+          {meter.history.map(reading=>{
+            const status=readingType(reading,cycle)
+            return <div className="ub-history-row" key={reading.id} role="row">
+              <span role="cell" className="ub-history-date">{shortDate(reading.date)}</span>
+              <strong role="cell" className="ub-history-value">{number(reading.value)}</strong>
+              <span role="cell" className="ub-history-type"><Badge {...status}/></span>
+              <span role="cell" className="ub-history-month">{reading.cycleLabel?monthLabel(reading.cycleLabel):reading.type==='opening'?'Opening / baseline':'Cycle unavailable'}</span>
+            </div>
+          })}
         </div>
-        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-          meter.status === 'active' ? 'bg-[#a8f1db]/45 text-[#005142]' : 'bg-[#dcece2] text-[#65776c]'
-        }`}>{meter.status === 'active' ? 'Active meter' : meter.status.replaceAll('_', ' ')}</span>
-      </div>
-
-      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {[
-          { label: 'Previous', value: number(meter.previous), sub: meter.previousDate ? shortDate(meter.previousDate) : 'No baseline' },
-          { label: 'Current', value: number(meter.current), sub: meter.currentDate ? shortDate(meter.currentDate) : 'Not recorded' },
-          { label: 'Consumption', value: number(meter.consumption), sub: meter.consumption !== null ? 'units consumed' : 'Not available' },
-          { label: 'Rate per unit', value: currency(meter.rate), sub: 'KES per consumed unit' },
-        ].map(metric => (
-          <div key={metric.label} className="rounded-xl bg-white p-3">
-            <div className="text-[10px] font-semibold text-[#737875]">{metric.label}</div>
-            <div className="mt-2 text-sm font-bold text-[#111e19]">{metric.value}</div>
-            <div className="mt-1 text-[10px] text-[#737875]">{metric.sub}</div>
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dcece2] bg-white p-3">
-        <div>
-          <div className="text-[10px] font-semibold text-[#737875]">{amountCaption(meter.amountKind)}</div>
-          <div className="mt-1 font-['Newsreader'] text-xl font-semibold text-[#111e19]">{currency(meter.amount)}</div>
-        </div>
-        <span className="text-[10px] leading-5 text-[#737875]">
-          {meter.consumption !== null && meter.rate !== null
-            ? `${number(meter.consumption)} units × ${currency(meter.rate)}`
-            : 'Both readings and a rate are needed'}
-        </span>
-      </div>
-
-      <button type="button" aria-expanded={historyOpen}
-        onClick={() => setHistoryOpen(current => !current)}
-        className="mt-3 inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-[#1e6a59] hover:bg-white">
-        <span className="material-symbols-outlined text-[18px]">history</span>
-        {historyOpen ? 'Hide reading history' : `View reading history (${meter.history.length})`}
-        <span className="material-symbols-outlined text-[16px]">{historyOpen ? 'expand_less' : 'expand_more'}</span>
-      </button>
-
-      {historyOpen && (
-        <div className="mt-3 overflow-x-auto rounded-xl border border-[#dcece2] bg-white">
-          {meter.history.length === 0 ? (
-            <p className="p-4 text-xs text-[#737875]">No recorded readings for this meter.</p>
-          ) : (
-            <table className="w-full min-w-[370px] text-left text-xs">
-              <thead className="bg-[#e7f7ee] text-[#424845]">
-                <tr><th className="p-3">Date</th><th className="p-3">Reading</th><th className="p-3">Type</th><th className="p-3">Billing month</th></tr>
-              </thead>
-              <tbody>
-                {meter.history.map(reading => (
-                  <tr key={reading.id} className="border-t border-[#edf3ef] text-[#111e19]">
-                    <td className="p-3">{shortDate(reading.date)}</td>
-                    <td className="p-3 font-mono font-semibold">{number(reading.value)}</td>
-                    <td className="p-3 capitalize">{reading.type}</td>
-                    <td className="p-3">
-                      {reading.cycleId
-                        ? historyMonth(reading.cycleLabel)
-                        : 'Opening / baseline'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-      <span className="sr-only">{serviceName} meter information</span>
-    </article>
-  )
-}
-
-export default function UnitBillingPanel({ propertyId, unit, buildingName, floorName, onClose }: Props) {
-  const [cycles, setCycles] = useState<UnitBillingCycle[]>([])
-  const [selectedCycleId, setSelectedCycleId] = useState<string | null>(null)
-  const [data, setData] = useState<UnitBillingBreakdown | null>(null)
-  const [loadingCycles, setLoadingCycles] = useState(true)
-  const [loadingData, setLoadingData] = useState(false)
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    async function initialize() {
-      setLoadingCycles(true)
-      setError('')
-      try {
-        const nextCycles = await fetchUnitBillingCycles(propertyId, unit.id)
-        if (cancelled) return
-        setCycles(nextCycles)
-        // Open the most recent actual billing period when available.
-        const nowParts = new Intl.DateTimeFormat('en-GB', {
-          timeZone: 'Africa/Nairobi', year: 'numeric', month: '2-digit',
-        }).formatToParts(new Date())
-        const year = nowParts.find(part => part.type === 'year')?.value ?? ''
-        const month = nowParts.find(part => part.type === 'month')?.value ?? ''
-        const todayMonth = `${year}-${month}`
-        const preferred = nextCycles.find(cycle => cycle.period_start.startsWith(todayMonth)) ??
-          nextCycles.find(cycle => cycle.period_start.slice(0, 7) < todayMonth) ??
-          nextCycles[0]
-        setSelectedCycleId(preferred?.id ?? null)
-      } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not load billing months.')
-      } finally {
-        if (!cancelled) setLoadingCycles(false)
-      }
+        <div className="ub-history-footer"><p>Need to record a new meter reading?</p><BillingLink to={billingTo}/></div>
+      </>
     }
-    void initialize()
-    return () => { cancelled = true }
-  }, [propertyId, unit.id, retry])
+  </section>
+}
 
-  useEffect(() => {
-    if (loadingCycles || error) return
-    let cancelled = false
-    async function load() {
-      setLoadingData(true)
-      setData(null)
-      try {
-        const next = await fetchUnitBillingBreakdown(propertyId, unit.id, cycles, selectedCycleId)
-        if (!cancelled) setData(next)
-      } catch (caught) {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : 'Could not load meter consumption.')
-      } finally {
-        if (!cancelled) setLoadingData(false)
-      }
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [propertyId, unit.id, cycles, selectedCycleId, loadingCycles, error])
-
-  const hasReadings = useMemo(() => data?.services.some(service => service.meters.some(meter => meter.history.length > 0)) ?? false, [data])
-
-  return (
-    <div className="fixed inset-0 z-[90] flex items-end justify-center bg-[#10211c]/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-5">
-      <section role="dialog" aria-modal="true" aria-label={`Unit ${unit.name} billing details`}
-        className="flex max-h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-t-3xl bg-[#edfdf3] shadow-[0_28px_90px_rgba(16,33,28,.26)] sm:rounded-2xl">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#dcece2] bg-[#edfdf3] px-5 py-4 sm:px-6">
-          <div>
-            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#1e6a59]">Property units / Unit details</div>
-            <h2 className="mt-1 font-['Newsreader'] text-2xl font-semibold text-[#111e19]">{unit.name}</h2>
-            <p className="mt-1 text-xs text-[#737875]">{buildingName} · {floorName}</p>
-          </div>
-          <button type="button" onClick={onClose}
-            className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-xs font-semibold text-[#1e6a59] shadow-sm">
-            <span className="material-symbols-outlined text-[18px]">arrow_back</span>
-            Back to units
-          </button>
-        </header>
-
-        <div className="space-y-5 overflow-y-auto p-5 sm:p-6">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-white p-4">
-              <div className="text-[10px] font-semibold text-[#737875]">Unit status</div>
-              <div className="mt-1 text-sm font-semibold capitalize text-[#111e19]">{unit.status.replaceAll('_', ' ')}</div>
-            </div>
-            <div className="rounded-xl bg-white p-4">
-              <div className="text-[10px] font-semibold text-[#737875]">Default rent</div>
-              <div className="mt-1 text-sm font-semibold text-[#111e19]">{currency(unit.default_rent_amount)}</div>
-            </div>
-            <div className="rounded-xl bg-white p-4">
-              <label className="block text-[10px] font-semibold text-[#737875]" htmlFor="unit-billing-cycle">Billing month</label>
-              <select id="unit-billing-cycle" disabled={loadingCycles || cycles.length === 0}
-                value={selectedCycleId ?? ''} onChange={event => { setError(''); setSelectedCycleId(event.target.value || null) }}
-                className="mt-1 w-full rounded-lg border border-[#dcece2] bg-[#edfdf3] px-2 py-1.5 text-sm font-semibold text-[#111e19]">
-                {cycles.length === 0 && <option value="">No billing cycles yet</option>}
-                {cycles.map(cycle => <option key={cycle.id} value={cycle.id}>{monthLabel(cycle)}</option>)}
-              </select>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-[#dcece2] bg-white p-4 text-xs leading-5 text-[#424845]">
-            <strong className="text-[#111e19]">How the numbers are calculated:</strong>{' '}
-            Consumption = current reading − previous reading. Cost = consumption × applicable rate.
-            Where Dwellio has already generated a bill charge, its recorded consumption and rate take priority.
-            Estimates are not finalized invoices.
-          </div>
-
-          {error ? (
-            <div role="alert" className="rounded-2xl bg-white p-6">
-              <p className="text-sm text-[#93000a]">{error}</p>
-              <button type="button" className="mt-3 rounded-lg bg-[#10211c] px-4 py-2 text-sm font-semibold text-white"
-                onClick={() => { setError(''); setRetry(value => value + 1) }}>Retry</button>
-            </div>
-          ) : loadingCycles || loadingData || !data ? (
-            <div className="space-y-3" aria-label="Loading unit billing details">
-              {[1, 2, 3].map(item => <div key={item} className="h-28 animate-pulse rounded-xl bg-[#dcece2]"/>)}
-            </div>
-          ) : (
-            <>
-              {!data.selectedCycle && (
-                <div className="rounded-xl border border-[#dcece2] bg-white p-4 text-xs text-[#424845]">
-                  There is no billing cycle yet. You can inspect existing meter opening readings,
-                  but period consumption and bill amounts are not available until readings are recorded for a cycle.
-                </div>
-              )}
-              {data.invoiceNumber && <div className="rounded-xl bg-[#e7f7ee] p-4 text-xs text-[#005142]">
-                Finalized invoice for this unit: <strong>{data.invoiceNumber}</strong>
-              </div>}
-
-              {data.services.length === 0 ? (
-                <div className="rounded-2xl bg-white p-8 text-center">
-                  <span className="material-symbols-outlined text-3xl text-[#1e6a59]">water_drop</span>
-                  <h3 className="mt-2 font-semibold text-[#111e19]">No billing services configured</h3>
-                  <p className="mt-1 text-sm text-[#737875]">Add services under this property's Billing Services configuration.</p>
-                </div>
-              ) : data.services.map(service => (
-                <section key={service.id} className="rounded-2xl border border-[#dcece2] bg-white p-5 shadow-[0_10px_24px_rgba(16,33,28,.04)]">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="font-['Newsreader'] text-xl font-semibold text-[#111e19]">{service.name}</h3>
-                      <div className="mt-2 flex flex-wrap gap-2 text-[10px] font-semibold">
-                        <span className="rounded-full bg-[#e7f7ee] px-2.5 py-1 text-[#1e6a59]">{service.method === 'usage' ? 'Usage-based' : 'Fixed'}</span>
-                        <span className="rounded-full bg-[#e7f7ee] px-2.5 py-1 capitalize text-[#424845]">{service.applicability}</span>
-                        <span className={`rounded-full px-2.5 py-1 ${
-                          service.isActive ? 'bg-[#a8f1db]/45 text-[#005142]' : 'bg-[#dcece2] text-[#737875]'
-                        }`}>{service.isActive ? 'Active' : 'Inactive'}</span>
-                      </div>
-                    </div>
-                    <div className="text-left sm:text-right">
-                      <div className="text-[10px] font-semibold text-[#737875]">{service.method === 'usage' ? 'Applicable rate per unit' : 'Applicable rate per period'}</div>
-                      <div className="mt-1 font-semibold text-[#111e19]">{currency(service.applicableRate)}</div>
-                    </div>
-                  </div>
-
-                  {service.method === 'fixed' ? (
-                    <div className="mt-4 rounded-xl bg-[#f3fbf6] p-4">
-                      <p className="text-xs text-[#424845]">Fixed services do not have consumption readings.</p>
-                      <div className="mt-3 text-[10px] font-semibold text-[#737875]">
-                        {service.chargeKind === 'billed' ? 'Billed charge'
-                          : service.chargeKind === 'draft' ? 'Draft charge'
-                          : 'Configured rate — not billed'}
-                      </div>
-                      <div className="mt-1 font-['Newsreader'] text-2xl font-semibold text-[#111e19]">
-                        {currency(service.chargedAmount ?? service.applicableRate)}
-                      </div>
-                    </div>
-                  ) : service.meters.length === 0 ? (
-                    <div className="mt-4 rounded-xl bg-[#fff5dc] p-4 text-sm text-[#7e621a]">
-                      No meter configured for {unit.name} under {service.name}.
-                      Configure a meter in the property's Billing Services section.
-                    </div>
-                  ) : (
-                    <div className="mt-4 space-y-3">
-                      {service.chargeKind === 'billed' || service.chargeKind === 'draft' ? (
-                        <div className="rounded-xl bg-[#e7f7ee] px-4 py-3">
-                          <div className="text-[10px] font-semibold text-[#737875]">
-                            {service.chargeKind === 'billed' ? 'Recorded billed service charge' : 'Recorded draft service charge'}
-                          </div>
-                          <div className="mt-1 font-['Newsreader'] text-xl font-semibold text-[#005142]">{currency(service.chargedAmount)}</div>
-                        </div>
-                      ) : null}
-                      {service.meters.map(meter => <MeterCard key={meter.id} meter={meter} serviceName={service.name}/>)}
-                    </div>
-                  )}
-                </section>
-              ))}
-
-              {!hasReadings && <p className="text-xs text-[#737875]">
-                No opening or periodic meter readings have been recorded yet for this unit.
-              </p>}
-            </>
-          )}
-        </div>
-      </section>
+export function MeterCard({meter,service,cycle,billingTo,onHistory}:{
+  meter:UnitMeterUsage;service:UnitServiceUsage;cycle:UnitBillingCycle|null;billingTo:string;onHistory:()=>void
+}){
+  const [formulaOpen,setFormulaOpen]=useState(false)
+  const calculationReady=meter.consumption!==null&&meter.rate!==null&&meter.amount!==null
+  const missing=meter.current===null||meter.previous===null
+  const month=cycle?monthLabel(cycle.period_start):'No billing cycle'
+  return <section className="ps-surface ub-card" aria-label={service.name+' meter '+meter.serial}>
+    <div className="ub-service-header">
+      <div className="ub-service-name"><MeterIllustration reading={meter.current??meter.previous}/><div><h2>{service.name}</h2><p>Meter {meter.serial}{cycle?' · '+month:''}</p></div></div>
+      <div className="ub-charge"><strong>{currency(meter.amount)}</strong><ChargeStatus kind={meter.amountKind}/>{meter.status!=='active'&&<Badge kind="neutral" icon="pause_circle" label={meter.status.replaceAll('_',' ')}/>}</div>
     </div>
-  )
+    {meter.rate!==null&&<p className="ub-rate">Rate <strong>{currency(meter.rate)} / unit</strong></p>}
+    <div className="ub-metrics">
+      <div><span>Previous</span><strong>{number(meter.previous)}</strong></div>
+      <div><span>Current</span><strong className={cycle&&meter.current===null?'ub-warning-text':''}>{cycle&&meter.current===null?'Missing':number(meter.current)}</strong></div>
+      <div><span>Consumption</span><strong>{meter.consumption===null?'—':number(meter.consumption)+' units'}</strong></div>
+    </div>
+    {calculationReady?
+      <>
+        <div className="ub-formula"><strong>{number(meter.consumption)} × {currency(meter.rate)} = {currency(meter.amount)}</strong></div>
+        <button className="ub-disclosure" type="button" aria-expanded={formulaOpen} onClick={()=>setFormulaOpen(v=>!v)}><Icon name="data_usage"/> How this is calculated <Icon name={formulaOpen?'expand_less':'expand_more'}/></button>
+        {formulaOpen&&<div className="ub-explanation"><strong>Formula: (Current reading − Previous reading) × Unit rate</strong>
+          <p>{meter.current!==null&&meter.previous!==null?'('+number(meter.current)+' − '+number(meter.previous)+') = ':'Recorded consumption: '}{number(meter.consumption)} units × {currency(meter.rate)} = {currency(meter.amount)}.</p>
+          <p>{meter.amountKind==='billed'?'This uses the recorded billed calculation.':meter.amountKind==='draft'?'This uses the recorded draft calculation, not a final invoice.':'This is estimated from recorded readings and the applicable rate, not a billed charge.'}</p>
+        </div>}
+      </>:
+      cycle?<div className="ub-warning" role="status"><Icon name="warning"/><div>{meter.current===null?'Missing reading for '+month+'. Record the current meter reading in Billing to calculate this charge.':meter.previous===null?'No previous or opening reading is available. A baseline is required to calculate consumption.':meter.rate===null?'No applicable rate is available for this billing month.':'These readings do not yield a valid consumption calculation. Review the readings in Billing.'}{missing&&<BillingLink to={billingTo}/>}</div></div>:
+        <p>No billing period selected. Opening readings can still be inspected in meter history.</p>
+    }
+    <div className="ub-history-action">
+      <div><strong>Meter reading history</strong><p>Read-only audit log</p></div>
+      <button className="ps-back ub-link" type="button" onClick={onHistory}>View meter history ({meter.history.length} readings)<Icon name="chevron_right"/></button>
+    </div>
+  </section>
+}
+
+export function FixedService({service}:{service:UnitServiceUsage}){
+  return <section className="ps-surface ub-card ub-fixed" aria-label={service.name+' fixed service'}>
+    <div className="ub-service-header">
+      <div className="ub-service-name"><span className="ub-fixed-icon"><Icon name="receipt_long"/></span><div><div className="ub-fixed-title"><h2>{service.name}</h2><Badge kind="neutral" icon="lock" label="Fixed"/></div><p>Flat charge · No meter readings</p></div></div>
+      <div className="ub-charge"><strong>{currency(service.chargedAmount??service.applicableRate)}</strong><ChargeStatus kind={service.chargeKind}/></div>
+    </div>
+    {(!service.isActive||service.applicability==='off'||service.applicability==='optional')&&<p>{!service.isActive?'Inactive service':service.applicability==='off'?'Service disabled':'Optional service'}</p>}
+  </section>
+}
+
+export default function UnitBillingPanel({propertyId,propertyName,unit,buildingName,floorName,onClose}:Props){
+  const [cycles,setCycles]=useState<UnitBillingCycle[]>([])
+  const [selectedCycleId,setSelectedCycleId]=useState<string|null>(null)
+  const [data,setData]=useState<UnitBillingBreakdown|null>(null)
+  const [loadingCycles,setLoadingCycles]=useState(true)
+  const [loadingData,setLoadingData]=useState(false)
+  const [error,setError]=useState(false)
+  const [retry,setRetry]=useState(0)
+  const [historyMeterId,setHistoryMeterId]=useState<string|null>(null)
+  useEffect(()=>{
+    let cancelled=false
+    setLoadingCycles(true);setError(false);setData(null)
+    void fetchUnitBillingCycles(propertyId,unit.id).then(next=>{
+      if(cancelled)return
+      setCycles(next)
+      const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit'}).formatToParts(new Date())
+      const todayMonth=parts.find(p=>p.type==='year')?.value+'-'+parts.find(p=>p.type==='month')?.value
+      const preferred=next.find(c=>c.period_start.startsWith(todayMonth))??next.find(c=>c.period_start.slice(0,7)<todayMonth)??next[0]
+      setSelectedCycleId(old=>next.some(c=>c.id===old)?old:preferred?.id??null)
+    }).catch(()=>{if(!cancelled)setError(true)}).finally(()=>{if(!cancelled)setLoadingCycles(false)})
+    return()=>{cancelled=true}
+  },[propertyId,unit.id,retry])
+  useEffect(()=>{
+    if(loadingCycles||error)return
+    let cancelled=false
+    setLoadingData(true);setData(null)
+    void fetchUnitBillingBreakdown(propertyId,unit.id,cycles,selectedCycleId).then(next=>{if(!cancelled)setData(next)}).catch(()=>{if(!cancelled)setError(true)}).finally(()=>{if(!cancelled)setLoadingData(false)})
+    return()=>{cancelled=true}
+  },[propertyId,unit.id,cycles,selectedCycleId,loadingCycles,error])
+  const location=[propertyName,buildingName,floorName].join(' → ')
+  const configurationTo='/properties/'+encodeURIComponent(propertyId)+'#billing-services'
+  const cycle=data?.selectedCycle??null
+  const billingTo='/billing?'+new URLSearchParams({property:propertyId,...(cycle?{month:cycle.period_start.slice(0,7)}:{})}).toString()
+  const matchingService=data?.services.find(s=>s.meters.some(m=>m.id===historyMeterId))
+  const matchingMeter=matchingService?.meters.find(m=>m.id===historyMeterId)
+  function switchMonth(id:string){
+    setError(false);setData(null);setHistoryMeterId(null);setSelectedCycleId(id||null)
+  }
+  const loading=loadingCycles||loadingData||!data
+  const noUnitCycles=unit.status==='vacant'&&data&&!data.hasUnitBillingRecords
+  if(matchingMeter&&matchingService&&!error&&!loading)return <MeterHistory meter={matchingMeter} serviceName={matchingService.name} cycle={cycle} unitName={unit.name} location={location} billingTo={billingTo} onBack={()=>setHistoryMeterId(null)}/>
+  return <section className="ub-detail" aria-label={'Unit '+unit.name+' billing details'}>
+    <div className="ub-top">
+      <button className="ps-back ub-back" type="button" onClick={onClose}><Icon name="arrow_back"/> Back to units</button>
+      {cycles.length>0&&<label className="ub-cycle">Billing month<select aria-label="Billing month" value={selectedCycleId??''} disabled={loadingCycles||error} onChange={e=>switchMonth(e.target.value)}>{cycles.map(c=><option value={c.id} key={c.id}>{cycleLabel(c)}</option>)}</select></label>}
+    </div>
+    <div className="ub-unit-heading"><p className="ub-context">{location}</p><div className="ub-heading"><h1>Unit {unit.name}</h1><UnitStatus status={unit.status}/></div><div className="ub-rent"><span>Default unit rent</span><strong>{currency(unit.default_rent_amount)}</strong></div><p className="ub-audit-note">Audit view · Lease amount in Tenants</p></div>
+    {error?
+      <section className="ub-error" role="alert"><h2><Icon name="warning"/> Could not load unit details</h2><p>We could not fetch the latest service charges and meter reading history for Unit {unit.name}. Check your connection and try again.</p><button className="ps-button ps-primary" type="button" onClick={()=>{setData(null);setLoadingCycles(true);setError(false);setRetry(v=>v+1)}}><Icon name="refresh"/> Retry</button></section>:
+      loading?<PropertyLoading label="Loading unit details…"/>:
+        <>
+          {(!cycle||noUnitCycles)&&<StateCard icon="event_available" title="No billing cycles" description={noUnitCycles&&cycle?'This unit has no recorded monthly billing activity yet. Service charges and meter breakdowns will appear after its first billing cycle.':'No billing cycle has been created for this property yet. Service charges and meter breakdowns will appear after the first cycle runs.'}/>}
+          {data.invoiceNumber&&<div className="ub-invoice"><Icon name="check_circle"/> Finalised invoice: <strong>{data.invoiceNumber}</strong></div>}
+          {data.services.length===0?
+            <StateCard icon="tune" title="No configured services" description={propertyName+' does not have any fixed or metered services configured yet. Add services in property configuration.'}><Link className="ps-button ps-secondary" to={configurationTo}>Open property configuration <Icon name="arrow_forward"/></Link></StateCard>:
+            data.services.map(service=>{
+              const separateCharge=service.chargedAmount!==null&&(service.meters.length!==1||service.meters[0]?.amount!==service.chargedAmount||service.meters[0]?.amountKind!==service.chargeKind)
+              return <div className="ub-service" key={service.id}>
+              {service.method==='fixed'?<FixedService service={service}/>:
+                <>
+                  {(!service.isActive||service.applicability==='off'||service.applicability==='optional'||separateCharge)&&<div className="ub-service-summary"><strong>{service.name}</strong>{!service.isActive&&<Badge kind="neutral" icon="pause_circle" label="Inactive"/>}{service.applicability==='off'&&<Badge kind="neutral" icon="pause_circle" label="Service disabled"/>}{service.applicability==='optional'&&<Badge kind="neutral" icon="tune" label="Optional service"/>}{separateCharge&&<><span>Recorded service charge</span><strong>{currency(service.chargedAmount)}</strong><ChargeStatus kind={service.chargeKind}/></>}</div>}
+                  {service.meters.length===0?<StateCard icon="tune" title={'No meter configured for '+service.name} description={'Configure a meter for Unit '+unit.name+' in Billing services.'}><Link className="ps-back" to={configurationTo}>Open property configuration <Icon name="arrow_forward"/></Link></StateCard>:
+                    service.meters.map(meter=><MeterCard key={meter.id+':'+(selectedCycleId??'none')} meter={meter} service={service} cycle={noUnitCycles?null:cycle} billingTo={billingTo} onHistory={()=>setHistoryMeterId(meter.id)}/>)}
+                </>}
+            </div>})}
+        </>
+    }
+  </section>
 }

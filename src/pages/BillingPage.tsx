@@ -7,6 +7,8 @@ import {
   useState,
 } from 'react'
 
+import { useSearchParams } from 'react-router-dom'
+
 import PageSkeleton from '../components/loading/PageSkeleton'
 import BillingReadingsPanel from '../features/billing/components/BillingReadingsPanel'
 import { fetchBillingReadingsWorkspace } from '../features/billing/data/billingReadingsRepository'
@@ -173,11 +175,14 @@ const steps: Array<{
 
 export default function BillingPage() {
   const {canCreate} = useWorkspaceAccess()
+  const [query] = useSearchParams()
+  const propertyIntent = query.get('property')
+  const monthIntent = query.get('month')
   const [properties, setProperties] = useState<BillingProperty[]>([])
   const [propertyId, setPropertyId] = useState('')
   const [cycles, setCycles] = useState<BillingCycle[]>([])
   const [cycleId, setCycleId] = useState('')
-  const [selectedMonth, setSelectedMonth] = useState(localMonthKey)
+  const [selectedMonth, setSelectedMonth] = useState(() => monthIntent && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthIntent) ? monthIntent : localMonthKey())
   const [initialServices, setInitialServices] = useState<BillingServicesManagerData | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const loadId = useRef(0)
@@ -291,7 +296,7 @@ export default function BillingPage() {
         const rows = await fetchBillingProperties()
         if (cancelled) return
         setProperties(rows)
-        setPropertyId(rows[0]?.id ?? '')
+        setPropertyId(rows.find(row => row.id === propertyIntent)?.id ?? rows[0]?.id ?? '')
         if (rows.length === 0) setLoading(false)
       } catch (loadError) {
         if (cancelled) return

@@ -52,7 +52,7 @@ function PropertyWorkspace({organizationId,propertyId}:{organizationId:string;pr
   useEffect(()=>{
     if(initialAction)setView('inventory')
     else if(location.hash==='#billing-services')setView('billing')
-  },[initialAction,location.hash])
+  },[initialAction,location.hash,location.key])
   // Billing access/fetch errors must not hide the user's property inventory.
   useEffect(()=>{
     if(view!=='billing'||!property)return
