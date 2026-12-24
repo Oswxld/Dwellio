@@ -1,57 +1,22 @@
-import { useState, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import MoveOutSuite from './MoveOutSuite'
-import TenantAccountPanel from './TenantAccountPanel'
+import { residentTenancies } from '../data/tenantProfilePresentation'
+import { ResidentHeader, ResidentOverview, ResidentLeaseDetails, ResidentHistory, NoCurrentTenancy, residentTabs, type ResidentTab as Tab } from './ResidentProfileSections'
 import AccountStatementPanel from '../../finance/AccountStatementPanel'
 import {
   decideMoveOutRequest, updateTenantContactDetails,
   type TenantProfile, type TenantMoveOutRequest, type TenantInvoice,
 } from '../data/tenantManagementRepository'
 import {
-  Icon, Detail, SectionHeading, Status, currentLease,
-  dateLabel, daysUntil, initials, leaseStatus, money, monthLabel,
+  Icon, Detail, SectionHeading, Status,
+  dateLabel, money, monthLabel,
 } from './tenantUi'
 
 type Props = {
   organizationId: string
   profile: TenantProfile
   onRefresh: () => void
-}
-
-type Tab = 'overview' | 'invoices' | 'lease' | 'requests' | 'moveout' | 'history'
-
-const tabs: {id:Tab; title:string; icon:string}[] = [
-  {id:'overview',title:'Overview',icon:'space_dashboard'},
-  {id:'invoices',title:'Billing & Balances',icon:'account_balance_wallet'},
-  {id:'lease',title:'Lease Details',icon:'history_edu'},
-  {id:'requests',title:'Move-out Requests',icon:'outbox'},
-  {id:'moveout',title:'Inspection & Settlement',icon:'assignment_turned_in'},
-  {id:'history',title:'Tenancy History',icon:'history'},
-]
-
-function InfoCard({ title, icon, action, children }: {
-  title: string; icon: string; action?: ReactNode; children: ReactNode
-}) {
-  return (
-    <section className="ts-surface ts-info-card">
-      <div className="ts-card-heading"><span className="ts-card-icon"><Icon name={icon}/></span>
-        <h3>{title}</h3>{action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-function MiniStat({ label, value, icon, detail, attention }: {
-  label: string; value: string; icon: string; detail?: string; attention?: boolean
-}) {
-  return (
-    <div className={`ts-metric ts-metric--profile ${attention ? 'ts-metric--debt' : ''}`}>
-      <div className="ts-metric-head"><span>{label}</span><Icon name={icon}/></div>
-      <div className="ts-metric-value ts-metric-value--money">{value}</div>
-      {detail && <div className="ts-metric-footer">{detail}</div>}
-    </div>
-  )
 }
 
 function InvoiceRow({ invoice }: { invoice: TenantInvoice }) {
@@ -103,8 +68,9 @@ function InvoiceRow({ invoice }: { invoice: TenantInvoice }) {
 export default function TenantProfileView({ organizationId, profile, onRefresh }: Props) {
   const [searchParams,setSearchParams] = useSearchParams()
   const fromUrl = searchParams.get('view')
-  const tab:Tab = tabs.some(t => t.id === fromUrl) ? fromUrl as Tab : 'overview'
-  const lease = currentLease(profile)
+  const tab:Tab = residentTabs.some(t => t.id === fromUrl) ? fromUrl as Tab : 'overview'
+  const {current:lease,lastEnded} = residentTenancies(profile)
+  const inspectionLease = lease ?? lastEnded
   const requests = profile.requests
   const pending = requests.filter(r => r.status === 'pending')
   const [editOpen, setEditOpen] = useState(false)
@@ -170,130 +136,11 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
     } finally { setReviewing(false) }
   }
 
-  const completedTime = lease ? Math.max(0, -daysUntil(lease.start_date)) : 0
-  const totalTime = lease ? Math.max(1, Math.round((Date.parse(lease.end_date) - Date.parse(lease.start_date))/86400000)) : 1
-  const leaseProgress = Math.min(100, Math.round(completedTime/totalTime*100))
-
   return (
-    <div className="ts-stack-xl">
-      <div className="ts-breadcrumb">
-        <Link to="/tenants"><Icon name="arrow_back"/> Back to tenants</Link>
-        <span>/</span><span>{lease?.propertyName ?? 'Tenants'}</span><span>/</span>
-        <strong>{profile.tenant.full_name}</strong>
-      </div>
+    <div className="rp-page">
+      <ResidentHeader profile={profile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab}/>
       {success && <div role="status" className="ts-toast-inline"><Icon name="check_circle"/>{success}</div>}
-      <section className="ts-surface ts-profile-hero">
-        <div className="ts-profile-main">
-          <span className="ts-avatar ts-avatar--large">{initials(profile.tenant.full_name)}</span>
-          <div className="ts-profile-copy">
-            <div className="ts-profile-name-line"><h1>{profile.tenant.full_name}</h1>{lease && <Status status={lease.status}/>}</div>
-            <p className="ts-profile-location"><Icon name="apartment"/> {lease ? `${lease.propertyName} · ${lease.unitName}` : 'No current unit'}</p>
-            <div className="ts-profile-contacts">
-              <a href={`tel:${profile.tenant.phone}`}><Icon name="call"/>{profile.tenant.phone}</a>
-              {profile.tenant.email && <a href={`mailto:${profile.tenant.email}`}><Icon name="mail"/>{profile.tenant.email}</a>}
-            </div>
-          </div>
-        </div>
-        <div className="ts-profile-actions">
-          <button type="button" className="ts-button ts-button--secondary" onClick={startEdit}><Icon name="edit"/> Edit details</button>
-          {pending.length > 0 && (
-            <button type="button" className="ts-button ts-button--primary"
-              onClick={() => setTab('requests')}><Icon name="outbox"/> Review notice</button>
-          )}
-        </div>
-      </section>
-
-      <div className="ts-metrics ts-metrics--profile">
-        <MiniStat icon="payments" label="Agreed rent" value={lease ? money(lease.rent_amount,true) : '—'}
-          detail={lease ? `Due day ${lease.due_day} · ${lease.billing_frequency}` : 'No current agreement'}/>
-        {tab !== 'invoices' && <MiniStat icon="account_balance_wallet" label="Account balance"
-          value={profile.balance === null ? 'Unavailable' : money(profile.balance,true)}
-          detail={profile.balance === null ? 'See the billing history' : 'From recorded invoice ledger'}
-          attention={profile.balance !== null && profile.balance > 0}/>}
-        <MiniStat icon="event" label="Lease ends" value={dateLabel(lease?.end_date)}
-          detail={lease ? `${leaseStatus(lease.status)} tenancy` : 'No lease on record'}/>
-        <MiniStat icon="savings" label="Deposit agreed" value={lease ? money(lease.deposit_amount,true) : '—'}
-          detail="Lease amount, not confirmed deposit held"/>
-      </div>
-
-      <div className="ts-tabs" role="tablist" aria-label="Tenant details">
-        {tabs.map(item => (
-          <button type="button" key={item.id} role="tab" aria-selected={tab===item.id}
-            className={`ts-tab ${tab===item.id ? 'ts-tab--active' : ''}`} onClick={() => setTab(item.id)}>
-            <Icon name={item.icon}/>{item.title}
-            {item.id === 'requests' && pending.length > 0 && <span className="ts-tab-count">{pending.length}</span>}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'overview' && (
-        <div className="ts-two-columns">
-          <div className="ts-stack-lg">
-            <InfoCard icon="real_estate_agent" title="Property & tenancy">
-              {lease ? <>
-                <div className="ts-detail-grid">
-                  <Detail label="Property" value={lease.propertyName} icon="apartment"/>
-                  <Detail label="Unit designation" value={lease.unitName} icon="meeting_room"/>
-                  <Detail label="Building" value={lease.buildingName} icon="domain"/>
-                  <Detail label="Floor" value={lease.floorName} icon="layers"/>
-                  <Detail label="Start date" value={dateLabel(lease.start_date)} icon="event_available"/>
-                  <Detail label="End date" value={dateLabel(lease.end_date)} icon="event"/>
-                </div>
-                <div className="ts-inline-progress">
-                  <div><strong>Lease term</strong><span>{leaseProgress}% elapsed</span></div>
-                  <div className="ts-progress-track"><span style={{width:`${leaseProgress}%`}}/></div>
-                </div>
-              </> : <p className="ts-empty-small">No current tenancy found.</p>}
-            </InfoCard>
-            <InfoCard icon="history" title="Recent tenancy events">
-              <div className="ts-timeline">
-                {requests.slice(0,3).map(r => (
-                  <div className="ts-timeline-item" key={r.id}>
-                    <span className="ts-timeline-icon"><Icon name="outbox"/></span>
-                    <div><strong>Move-out request: {leaseStatus(r.status)}</strong>
-                      <p>Requested {dateLabel(r.proposed_move_out_date)} · Submitted {dateLabel(r.submitted_at)}</p></div>
-                  </div>
-                ))}
-                {profile.invoices.slice(0,3).map(i => (
-                  <div className="ts-timeline-item" key={i.id}>
-                    <span className="ts-timeline-icon"><Icon name="receipt_long"/></span>
-                    <div><strong>Invoice {i.invoice_number}</strong><p>{monthLabel(i.billing_period_start)} · {money(i.total_payable,true)}</p></div>
-                  </div>
-                ))}
-                {!requests.length && !profile.invoices.length && <p className="ts-empty-small">No recent invoice or request activity recorded.</p>}
-              </div>
-            </InfoCard>
-          </div>
-          <div className="ts-stack-lg">
-            <InfoCard icon="contact_page" title="Tenant information"
-              action={<button className="ts-link-action" onClick={startEdit}><Icon name="edit"/> Edit</button>}>
-              <div className="ts-stack-sm">
-                <Detail label="Full name" value={profile.tenant.full_name}/>
-                <Detail label="Email" value={profile.tenant.email ?? 'Not provided'}/>
-                <Detail label="Phone" value={profile.tenant.phone}/>
-                <Detail label="Date of birth" value={dateLabel(profile.tenant.date_of_birth)}/>
-              </div>
-            </InfoCard>
-            <TenantAccountPanel key={`${organizationId}:${profile.tenant.id}`} organizationId={organizationId} tenantId={profile.tenant.id}/>
-            <InfoCard icon="contact_emergency" title="Emergency contacts">
-              {profile.contacts.length ? profile.contacts.map((c,i) => (
-                <div className="ts-contact-row" key={i}>
-                  <span className="ts-contact-avatar"><Icon name="person"/></span>
-                  <div><strong>{c.full_name}</strong><p>{c.relationship}</p><a href={`tel:${c.phone}`}>{c.phone}</a></div>
-                </div>
-              )) : <p className="ts-empty-small">No emergency contact on record.</p>}
-            </InfoCard>
-            {pending.length > 0 && (
-              <div className="ts-hint-card">
-                <Icon name="outbox"/><div><strong>Move-out request awaiting review</strong>
-                  <p>A tenant has submitted a notice requiring a landlord decision.</p>
-                  <button type="button" className="ts-link-action" onClick={() => setTab('requests')}>Review request <Icon name="arrow_forward"/></button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {tab === 'overview' && <ResidentOverview profile={profile} organizationId={organizationId} lease={lease} onEdit={startEdit} onReview={()=>setTab('requests')}/>}
 
       {tab === 'invoices' && (
         <div className="ts-stack-lg">
@@ -310,51 +157,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
         </div>
       )}
 
-      {tab === 'lease' && (
-        <div className="ts-stack-lg">
-          <InfoCard icon="history_edu" title="Lease agreement & terms">
-            {lease ? <>
-              <div className="ts-agreement-header">
-                <div><p className="ts-eyebrow">Tenancy agreement</p>
-                  <h3>{lease.propertyName} · {lease.unitName}</h3>
-                  <p>{dateLabel(lease.start_date)} – {dateLabel(lease.end_date)}</p>
-                </div>
-                <Status status={lease.status}/>
-              </div>
-              <div className="ts-detail-grid ts-detail-grid--four">
-                <Detail label="Agreed rent" value={money(lease.rent_amount)} icon="payments"/>
-                <Detail label="Security deposit agreed" value={money(lease.deposit_amount)} icon="savings"/>
-                <Detail label="Billing frequency" value={lease.billing_frequency} icon="event_repeat"/>
-                <Detail label="Due day" value={String(lease.due_day)} icon="today"/>
-                <Detail label="Grace period" value={`${lease.grace_period_days} days`} icon="schedule"/>
-                <Detail label="Lease starts" value={dateLabel(lease.start_date)} icon="event_available"/>
-                <Detail label="Lease expires" value={dateLabel(lease.end_date)} icon="event_busy"/>
-                <Detail label="Notice date" value={dateLabel(lease.notice_date)} icon="outbox"/>
-                <Detail label="Planned move-out" value={dateLabel(lease.move_out_date)} icon="moving"/>
-              </div>
-              <div className="ts-inline-progress">
-                <div><strong>Tenancy term elapsed</strong><span>{leaseProgress}%</span></div>
-                <div className="ts-progress-track"><span style={{width:`${leaseProgress}%`}}/></div>
-              </div>
-            </> : <p className="ts-empty-small">No lease recorded for this tenant.</p>}
-          </InfoCard>
-          {lease?.status === 'notice_given' && (
-            <InfoCard title="Move-out process" icon="assignment">
-              <p className="ts-muted-note">Notice is recorded. The tenant's move-out is not yet finalized.</p>
-              <div className="ts-steps">
-                {[
-                  ['check_circle','Notice accepted','complete'],
-                  ['pending_actions','Move-out inspection','future'],
-                  ['pending_actions','Deposit deductions','future'],
-                  ['pending_actions','Final invoice & settlement','future'],
-                ].map(([icon,title,kind]) => <div key={title} className={`ts-step ts-step--${kind}`}>
-                  <span><Icon name={icon}/></span><strong>{title}</strong><small>{kind==='complete'?'Recorded':'Future module'}</small>
-                </div>)}
-              </div>
-            </InfoCard>
-          )}
-        </div>
-      )}
+      {tab === 'lease' && <ResidentLeaseDetails lease={lease} profile={profile} onHistory={()=>setTab('history')}/>}
 
       {tab === 'requests' && (
         <section className="ts-surface ts-info-card">
@@ -387,34 +190,14 @@ export default function TenantProfileView({ organizationId, profile, onRefresh }
               </article>
             ))}
           </div> : <div className="ts-empty-state ts-empty-state--compact"><Icon name="move_up"/><h3>No move-out requests</h3><p>Tenant-submitted notices will appear here for review.</p></div>}
-          <div className="ts-future-panel">
-            <h3>Move-out inspection & settlement</h3>
-            <p>After accepted notice, a future workflow will handle condition inspection, deposit allocations, final invoice and move-out completion.</p>
-            <span><Icon name="schedule"/> Planned for a later phase</span>
-          </div>
+          <div className="ts-hint-card"><Icon name="assignment_turned_in"/><div><strong>Inspection & settlement</strong><p>Review the inspection and final settlement separately after an accepted notice.</p><button type="button" className="ts-link-action" onClick={()=>setTab('moveout')}>Open inspection & settlement <Icon name="arrow_forward"/></button></div></div>
         </section>
       )}
 
-      {tab === 'moveout' && (lease ? <MoveOutSuite organizationId={organizationId} profile={profile} lease={lease} onRefresh={onRefresh}/> :
-        <InfoCard icon="info" title="No lease available"><p className="ts-muted-note">An inspection requires an existing tenancy.</p></InfoCard>)}
+      {tab === 'moveout' && (inspectionLease ? <MoveOutSuite key={inspectionLease.id} organizationId={organizationId} profile={profile} lease={inspectionLease} onRefresh={onRefresh}/> :
+        <NoCurrentTenancy profile={profile} onHistory={()=>setTab('history')}/>)}
 
-      {tab === 'history' && (
-        <InfoCard icon="history" title="Tenancy history">
-          {profile.leases.length ? <div className="ts-history">
-            {profile.leases.map(l => (
-              <div key={l.id} className="ts-history-item">
-                <span className="ts-history-marker"><Icon name="home"/></span>
-                <div className="ts-history-body">
-                  <div><h3>{l.propertyName} · {l.unitName}</h3><Status status={l.status}/></div>
-                  <p>{l.buildingName} · {l.floorName}</p>
-                  <div className="ts-history-meta"><span><Icon name="date_range"/> {dateLabel(l.start_date)} – {dateLabel(l.end_date)}</span>
-                    <span><Icon name="payments"/> {money(l.rent_amount,true)} / {l.billing_frequency}</span></div>
-                </div>
-              </div>
-            ))}
-          </div> : <p className="ts-empty-small">No tenancy history yet.</p>}
-        </InfoCard>
-      )}
+      {tab === 'history' && <ResidentHistory profile={profile}/>}
 
       {editOpen && (
         <div className="ts-modal-shade">

@@ -1,3 +1,4 @@
+import { maskIdentification } from './tenantProfilePresentation'
 import { supabase } from '../../../lib/supabase'
 import { fetchOrganizationName, fetchOrganizationProperties } from '../../properties/data/propertiesRepository'
 
@@ -79,6 +80,7 @@ export type TenantProfile = {
   contacts: TenantEmergencyContact[]
   balance: number | null
   balanceIssue: string | null
+  maskedIdentification?: string | null
 }
 
 export type TenantDirectoryData = {
@@ -231,32 +233,37 @@ async function computeLedgerBalances(rawInvoices: RawInvoice[]): Promise<LedgerT
   return { results, sourcesByInvoice }
 }
 
-export async function fetchTenantDirectory(organizationId: string): Promise<TenantDirectoryData> {
-  const [tenantResult, organizationName, organizationProperties] = await Promise.all([
-    supabase.from('tenants')
+export async function fetchTenantDirectory(organizationId: string, tenantId?: string): Promise<TenantDirectoryData> {
+  let tenantQuery = supabase.from('tenants')
       .select('id, full_name, email, phone, identification_type, date_of_birth, status, user_id, created_at')
       .eq('organization_id', organizationId)
       .is('deleted_at', null)
-      .order('full_name'),
+      .order('full_name')
+  if (tenantId) tenantQuery = tenantQuery.eq('id', tenantId)
+  const [tenantResult, organizationName, organizationProperties] = await Promise.all([
+    tenantQuery,
     fetchOrganizationName(organizationId),
     fetchOrganizationProperties(organizationId),
   ])
   const properties = organizationProperties.map(({id,name}) => ({id,name}))
   if (tenantResult.error) throw tenantResult.error
 
-  const tenants = (tenantResult.data ?? []) as TenantRecord[]
+  const tenants = ((tenantResult.data ?? []) as TenantRecord[]).filter(t => !tenantId || t.id === tenantId)
   if (!tenants.length) return { profiles: [], organizationName, properties, loadedAt: new Date().toISOString() }
   const tenantIds = new Set(tenants.map(tenant => tenant.id))
 
-  const [leasesResult, contactResult] = await Promise.all([
-    supabase.from('leases')
+  let leaseQuery = supabase.from('leases')
       .select('id, tenant_id, unit_id, start_date, end_date, notice_date, move_out_date, rent_amount, deposit_amount, due_day, grace_period_days, billing_frequency, status')
       .eq('organization_id', organizationId)
-      .is('deleted_at', null),
-    supabase.from('tenant_emergency_contacts')
+      .is('deleted_at', null)
+  let contactQuery = supabase.from('tenant_emergency_contacts')
       .select('tenant_id, full_name, relationship, phone')
-      .eq('organization_id', organizationId),
+      .eq('organization_id', organizationId)
+  if (tenantId) { leaseQuery = leaseQuery.eq('tenant_id', tenantId); contactQuery = contactQuery.eq('tenant_id', tenantId) }
+  const [leasesResult, contactResult, identityResult] = await Promise.all([leaseQuery, contactQuery,
+    tenantId && tenantIds.has(tenantId) ? supabase.from('tenants').select('identification_number').eq('organization_id', organizationId).eq('id', tenantId).is('deleted_at', null).maybeSingle() : Promise.resolve(null),
   ])
+  const maskedIdentification = identityResult?.error ? undefined : maskIdentification(identityResult?.data?.identification_number)
   if (leasesResult.error) throw leasesResult.error
   if (contactResult.error) throw contactResult.error
 
@@ -356,6 +363,7 @@ export async function fetchTenantDirectory(organizationId: string): Promise<Tena
     organizationName, properties, loadedAt: new Date().toISOString(),
     profiles: tenants.map(tenant => ({
       tenant,
+      ...(tenantId && tenant.id === tenantId ? {maskedIdentification} : {}),
       leases: leases.filter(lease => lease.tenant_id === tenant.id)
         .sort((a, b) => b.start_date.localeCompare(a.start_date)),
       invoices: rawInvoices.filter(invoice => invoice.tenant_id === tenant.id)

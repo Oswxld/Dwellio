@@ -5,7 +5,7 @@ import {
 } from '../../../lib/managedTenantAccounts'
 import { Detail, Icon } from './tenantUi'
 
-export default function TenantAccountPanel({ organizationId, tenantId }: { organizationId: string; tenantId: string }) {
+export default function TenantAccountPanel({ organizationId, tenantId, onUsernameChange }: { organizationId: string; tenantId: string; onUsernameChange?: (value: string) => void }) {
   const [account, setAccount] = useState<ManagedTenantAccount | null>(null)
   const [code, setCode] = useState('')
   const [username, setUsername] = useState('')
@@ -30,6 +30,10 @@ export default function TenantAccountPanel({ organizationId, tenantId }: { organ
       .finally(() => { if (active) setBusy(false) })
     return () => { active = false }
   }, [organizationId, tenantId, reload])
+
+  useEffect(() => {
+    onUsernameChange?.(account ? account.username ?? 'Not provisioned' : busy ? 'Loading…' : 'Unavailable')
+  }, [account, busy, onUsernameChange])
 
   async function perform(action: Exclude<ManagedTenantAction, 'status'>) {
     if (!account || busy || receipt) return
@@ -80,7 +84,7 @@ export default function TenantAccountPanel({ organizationId, tenantId }: { organ
         <button type="button" className="ts-button ts-button--secondary" onClick={() => setReload(n => n + 1)}>Retry</button> : <>
         <div className="ts-stack-sm">
           <Detail label="Organization code" value={code}/>
-          <Detail label="Username" value={account.username ?? 'Not provisioned'}/>
+          {!onUsernameChange && <Detail label="Username" value={account.username ?? 'Not provisioned'}/>}
           <Detail label="Portal access" value={!account.username ? 'Not provisioned' : account.is_active ? (account.login_locked ? 'Login locked — reset password' : account.must_change_password ? 'Password change required' : 'Active') : 'Suspended'}/>
         </div>
         {!account.username ? <div className="ts-form-stack">
@@ -106,3 +110,4 @@ export default function TenantAccountPanel({ organizationId, tenantId }: { organ
     </section>
   )
 }
+
