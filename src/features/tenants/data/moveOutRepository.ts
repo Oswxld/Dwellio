@@ -12,6 +12,8 @@ export type MoveOutInspection = {
   notes: string | null
   inspected_by: string | null
   completed_at: string | null
+  created_at: string | null
+  updated_at: string | null
 }
 export type MoveOutCharge = {
   id: string
@@ -64,7 +66,7 @@ function isMissingTable(error: { code?: string; message?: string }) {
 export async function fetchMoveOutWorkspace(leaseId: string): Promise<MoveOutWorkspace> {
   const { data: inspections, error } = await supabase
     .from('move_out_inspections')
-    .select('id, organization_id, lease_id, tenant_id, unit_id, inspection_date, status, notes, inspected_by, completed_at')
+    .select('id, organization_id, lease_id, tenant_id, unit_id, inspection_date, status, notes, inspected_by, completed_at, created_at, updated_at')
     .eq('lease_id', leaseId)
     .limit(1)
   if (error) {

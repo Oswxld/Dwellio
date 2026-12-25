@@ -1,8 +1,28 @@
 import type { MoveOutCharge, MoveOutInspection } from '../data/moveOutRepository'
-import { Icon, dateLabel, money } from './tenantUi'
+import { Icon, money } from './tenantUi'
 import './move-out-inspection-stitch.css'
 
 export const inspectionStages = ['Inspection','Charges','Settlement','Process invoice','Documents','SMS','Closeout'] as const
+export function inspectionTimestamp(value: string | null | undefined, includeTime = false): string | null {
+  if (!value) return null
+  const instant = new Date(value)
+  if (!Number.isFinite(instant.getTime())) return null
+  const day = instant.toLocaleDateString('en-KE',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'})
+  if (!includeTime) return day
+  const time = instant.toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  return day+' · '+time+' EAT'
+}
+export function projectedChargeSubtotal(charges: MoveOutCharge[], excludedId?: string): number {
+  return charges.filter(c=>c.id!==excludedId).reduce((sum,c)=>sum+Math.round(c.amount*100),0)/100
+}
+export function RepairChargeRemovalSummary({charges,charge,tenantName}:{charges:MoveOutCharge[];charge:MoveOutCharge;tenantName:string}) {
+  return <>
+    <p>This removes <strong>{charge.title} ({money(charge.amount)})</strong> from {tenantName}’s proposed repair charges.</p>
+    {charge.description&&<p className="ra-muted">{charge.description}</p>}
+    <div className="ra-panel mo-removal-total"><span>Updated subtotal</span><strong>{money(projectedChargeSubtotal(charges,charge.id))}</strong></div>
+    <div className="ra-note ra-warning"><Icon name="warning"/><p>Landlord expenses and existing invoices are not affected.</p></div>
+  </>
+}
 export function parseRepairAmount(input: string): number | null {
   const value = input.trim()
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(value)) return null
@@ -25,14 +45,14 @@ export function ChargeLedger({charges,inspection,busy,onAdd,onEdit,onRemove,onCo
   charges:MoveOutCharge[];inspection:MoveOutInspection;busy:boolean;onAdd:()=>void;onEdit:(charge:MoveOutCharge)=>void;onRemove:(charge:MoveOutCharge)=>void;onComplete:()=>void;onReview:()=>void
 }) {
   const complete=inspection.status==='completed'
-  const subtotal=charges.reduce((sum,c)=>sum+c.amount,0)
-  return <section className="mo-card mo-ledger">
-    <header className="mo-section-head"><div><h3>{complete?'Finalised repair charges (read-only)':'2. Repair charges'}</h3><p>{complete?(inspection.completed_at?'Inspection was completed on '+dateLabel(inspection.completed_at)+'. Items are locked for deposit settlement.':'Items are locked for deposit settlement.'):'Itemised charges proposed against the tenancy. Separate from landlord expenses.'}</p></div>
+  const subtotal=projectedChargeSubtotal(charges)
+  return <section className={'mo-card mo-ledger'+(charges.length===0?' mo-ledger-empty':'')}>
+    <header className="mo-section-head"><div><h3>{complete?'Finalised repair charges (read-only)':'2. Repair charges'}</h3><p>{complete?(inspectionTimestamp(inspection.completed_at)?'Inspection was completed on '+inspectionTimestamp(inspection.completed_at)+'. Items are locked for deposit settlement.':'Items are locked for deposit settlement.'):'Itemised charges proposed against the tenancy. Separate from landlord expenses.'}</p></div>
       {complete?<span className="mo-badge mo-ok"><Icon name="lock"/> Locked</span>:charges.length>0&&<button className="ra-button ra-primary" disabled={busy} onClick={onAdd}><Icon name="add"/> Add charge</button>}
     </header>
     {charges.length===0?<div className="mo-empty"><span className="mo-empty-icon"><Icon name="checklist"/></span><h3>{complete?'No repair charges recorded':'No repair charges added'}</h3><p>{complete?'The completed inspection has zero repair deductions.':'Add itemised charges for damage found during the walkthrough, or complete the inspection with zero deductions.'}</p>{!complete&&<button disabled={busy} className="ra-button" onClick={onAdd}><Icon name="add"/> Add charge</button>}</div>:
       <ul className="mo-charge-list">{charges.map(c=><li key={c.id}><div className="mo-charge-description"><h4>{c.title}</h4>{c.description&&<p>{c.description}</p>}</div><strong className="mo-charge-money">{money(c.amount)}</strong>{!complete&&<div className="mo-charge-actions"><button disabled={busy} onClick={()=>onEdit(c)} aria-label={'Edit '+c.title}><Icon name="edit"/> Edit</button><button disabled={busy} onClick={()=>onRemove(c)} aria-label={'Remove '+c.title}><Icon name="delete"/> Remove</button></div>}</li>)}</ul>}
-    <footer className="mo-ledger-footer"><div><p>{complete?'Final subtotal':`Proposed repair subtotal (${charges.length} ${charges.length===1?'item':'items'})`}</p><strong>{money(subtotal)}</strong>{!complete&&<p className="mo-lock-hint">Completing the inspection locks these items for settlement review.</p>}</div>
+    <footer className="mo-ledger-footer"><div><p>{complete?'Final subtotal':<><span className="mo-desktop-subtotal">Proposed repair subtotal</span><span className="mo-mobile-subtotal">Subtotal</span> ({charges.length} {charges.length===1?'item':'items'})</>}</p><strong>{money(subtotal)}</strong>{!complete&&<p className="mo-lock-hint">Completing the inspection locks these items for settlement review.</p>}</div>
       <button disabled={busy} className="ra-button ra-primary" onClick={complete?onReview:onComplete}>{!complete&&<Icon name="task_alt"/>}{complete?'Review settlement':'Complete inspection'}{complete&&<Icon name="arrow_forward"/>}</button>
     </footer>
   </section>

@@ -73,7 +73,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
 
   return (
     <div className="rp-page">
-      <ResidentHeader profile={displayProfile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab} onRefresh={onRefresh}/>
+      {tab!=='moveout'&&<ResidentHeader profile={displayProfile} lease={lease} former={!lease&&!!lastEnded} tab={tab} onEdit={startEdit} onTab={setTab} onRefresh={onRefresh}/>}
       {success && <div role="status" className="ts-toast-inline"><Icon name="check_circle"/>{success}<button type="button" className="ts-icon-button" aria-label="Dismiss notification" onClick={()=>setSuccess('')}><Icon name="close"/></button></div>}
       {tab === 'overview' && <ResidentOverview profile={profile} organizationId={organizationId} lease={lease} onEdit={startEdit} onReview={()=>setTab('requests')}/>}
 
@@ -122,7 +122,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
       )}
 
       {tab === 'moveout' && (inspectionLease ? <MoveOutSuite key={inspectionLease.id} organizationId={organizationId} profile={profile} lease={inspectionLease} onRefresh={onRefresh}/> :
-        <section className="mo-card mo-empty"><span className="mo-empty-icon"><Icon name="person_off"/></span><h2>Inspection setup cannot start</h2><p>There is no active or eligible tenancy linked to this handover request. Inspections require a tenancy record so charges and settlement stay tied to the correct resident and unit.</p><p>Choose a resident with an active tenancy or assign an eligible unit first.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to="/properties">View properties</Link></div></section>)}
+        <section className="mo-card mo-empty"><Link className="mo-link" to="/tenants"><Icon name="arrow_back"/> Back to tenants</Link><span className="mo-empty-icon"><Icon name="person_off"/></span><h2>Inspection setup cannot start</h2><p>There is no active or eligible tenancy linked to this handover request. Inspections require a tenancy record so charges and settlement stay tied to the correct resident and unit.</p><p>Choose a resident with an active tenancy or assign an eligible unit first.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to="/properties">View properties</Link></div></section>)}
 
       {tab === 'history' && <ResidentHistory profile={profile}/>}
 

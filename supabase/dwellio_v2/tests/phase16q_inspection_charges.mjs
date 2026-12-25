@@ -8,7 +8,7 @@ process.env.VITE_SUPABASE_ANON_KEY='fixture-key'
 const server=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'})
 const fetchBefore=globalThis.fetch
 try{
- const {ChargeLedger,InspectionProgress,parseRepairAmount}=await server.ssrLoadModule('/src/features/tenants/components/MoveOutInspectionViews.tsx')
+ const {ChargeLedger,InspectionProgress,parseRepairAmount,inspectionTimestamp,projectedChargeSubtotal,RepairChargeRemovalSummary}=await server.ssrLoadModule('/src/features/tenants/components/MoveOutInspectionViews.tsx')
  const noop=()=>{}
  const inspection={id:'inspection',status:'pending',completed_at:null}
  const charges=[{id:'a',inspection_id:'inspection',title:'Repainting',description:'North wall',amount:2400},{id:'b',inspection_id:'inspection',title:'Cleaning',description:'Kitchen',amount:600}]
@@ -22,6 +22,13 @@ try{
  html=ledger({charges:[],inspection:{...inspection,status:'completed'}});assert.match(html,/zero repair deductions/);assert.doesNotMatch(html,/Add charge/)
  html=ledger({busy:true});assert.match(html,/disabled=""[^>]*aria-label="Edit Repainting"/)
  for(const [value,expected] of [['2,400.00',2400],['0.01',.01],[' 10.5 ',10.5],['12000',12000],['-250',null],['0',null],['',null],['1,2',null],['1e3',null],['1.001',null],['Infinity',null],['1.2.3',null]])assert.equal(parseRepairAmount(value),expected,value)
+ assert.equal(projectedChargeSubtotal(charges,'a'),600)
+ assert.equal(projectedChargeSubtotal([{id:'a',amount:.1},{id:'b',amount:.2}]),.3)
+ html=render(RepairChargeRemovalSummary,{charges,charge:charges[0],tenantName:'Fixture Resident'})
+ assert.match(html,/Updated subtotal/);assert.match(html,/KSh 600.00/);assert.match(html,/KSh 2,400.00/)
+ assert.match(html,/Fixture Resident/)
+ assert.equal(inspectionTimestamp('2026-12-24T22:30:00Z',true),'25 Dec 2026 · 01:30 EAT')
+ assert.equal(inspectionTimestamp('bad value'),null)
  const progress=render(InspectionProgress,{step:2,started:true,complete:false,processed:false,busy:false,onStep:noop})
  assert.match(progress,/aria-label="Charges" aria-current="step"/);assert.match(progress,/aria-label="Settlement"[^>]*disabled=""/)
  const done=render(InspectionProgress,{step:3,started:true,complete:true,processed:false,busy:false,onStep:noop})
@@ -46,5 +53,18 @@ try{
  deleted=false;await assert.rejects(repo.removeMoveOutCharge('a'),/can no longer be removed/)
  await assert.rejects(repo.addMoveOutCharge('inspection','Invalid',-250,null),/greater than zero/)
  assert.equal(req.length,4)
+ const persisted={id:'inspection',status:'pending',created_at:'2026-12-24T10:00:00Z',updated_at:'2026-12-24T22:30:00Z'}
+ globalThis.fetch=async(input)=>{
+  const url=new URL(typeof input==='string'?input:input.url??input.toString())
+  const table=url.pathname.split('/').pop()
+  if(table==='move_out_inspections'){
+    assert.equal(url.searchParams.get('lease_id'),'eq.lease')
+    assert.match(url.searchParams.get('select'),/created_at,updated_at/)
+  }
+  return new Response(JSON.stringify(table==='move_out_inspections'?[persisted]:[]),{headers:{'Content-Type':'application/json'}})
+ }
+ const workspace=await repo.fetchMoveOutWorkspace('lease')
+ assert.equal(workspace.inspection.created_at,persisted.created_at)
+ assert.equal(workspace.inspection.updated_at,persisted.updated_at)
  console.log('Phase 16Q: inspection progress, zero/positive charges, locked ledger, amount parsing and scoped fixture writes passed.')
 }finally{globalThis.fetch=fetchBefore;await server.close()}
