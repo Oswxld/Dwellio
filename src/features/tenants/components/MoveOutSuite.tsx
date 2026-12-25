@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { TenantLease, TenantProfile } from '../data/tenantManagementRepository'
 import {
   addMoveOutCharge, beginMoveOutInspection, editMoveOutCharge,
   fetchMoveOutWorkspace, removeMoveOutCharge, updateMoveOutInspection, finalizeMoveOut,
-  processMoveOutInvoice, sendMoveOutInvoiceSms,
+  processMoveOutInvoice, sendMoveOutInvoiceSms, fetchMoveOutVerification, validSettlementFigures,
+  type MoveOutVerification,
   type MoveOutCharge, type MoveOutWorkspace,
 } from '../data/moveOutRepository'
 import { Icon, dateLabel, initials, money, kenyaDate, Status } from './tenantUi'
 import ResidentSheet from './ResidentSheet'
 import { ChargeLedger, InspectionProgress, inspectionTimestamp, parseRepairAmount, projectedChargeSubtotal, RepairChargeRemovalSummary } from './MoveOutInspectionViews'
+import { AlreadyProcessed, LockedStatement, ProcessInvoiceView, SettlementWorksheet, indicativeFigures } from './MoveOutSettlementViews'
 import { downloadMoveOutDraftPdf, printMoveOutDraft } from './moveOutDocuments'
 
 type Props = { organizationId: string; profile: TenantProfile; lease: TenantLease; onRefresh: () => void }
@@ -100,21 +102,49 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       ?? row.source_invoice_id.slice(0,8),
     amount: row.amount,
   }))
-  // Indicative only. The actual settlement must come from the server-side
-  // invoice and payment ledger at the moment of processing, NOT this screen.
-  const priorBalance = profile.balance
-  const obligations = priorBalance === null ? null : priorBalance + subtotal
-  const agreedDeposit = Math.max(0,Number(lease.deposit_amount))
-  const applied = obligations === null ? null : Math.min(agreedDeposit,obligations)
-  const refund = obligations === null ? null : Math.max(0,agreedDeposit-obligations)
-  const payable = obligations === null ? null : Math.max(0,obligations-agreedDeposit)
+  // Estimates never authorize posting. Only the server verification does.
+  const priorBalance = profile.balanceIssue ? null : profile.balance
+  const agreedDeposit = Number.isFinite(Number(lease.deposit_amount))&&lease.deposit_amount!=null ? Math.max(0,Number(lease.deposit_amount)) : null
+  const draft=indicativeFigures(priorBalance,subtotal,agreedDeposit)
+  const {deposit_applied:applied,deposit_refundable:refund,tenant_payable:payable}=draft
   const complete = inspection?.status === 'completed'
-  const step:Step = !inspection ? 1 : !complete&&urlStep>2 ? 2 : urlStep
   const canStart = ['active','notice_given','expired'].includes(lease.status)
   const finalInvoice = profile.invoices.find(i =>
-    i.lease_id === lease.id && i.invoice_type === 'move_out' && i.status !== 'void',
+    i.id===settlement?.invoice_id&&i.lease_id === lease.id && i.tenant_id===profile.tenant.id && i.invoice_type === 'move_out' && i.status !== 'void',
   ) ?? null
-  const financialReady = !!settlement && !!finalInvoice
+  const financialReady = !!settlement && settlement.lease_id===lease.id && settlement.inspection_id===inspection?.id && !!finalInvoice && validSettlementFigures(settlement)
+  const step:Step = !inspection ? 1 : urlStep>4&&!financialReady ? 4 : urlStep
+  const [verification,setVerification]=useState<MoveOutVerification|null>(null)
+  const [verifyLoading,setVerifyLoading]=useState(false)
+  const [verifyError,setVerifyError]=useState('')
+  const [verifyRevision,setVerifyRevision]=useState(0)
+  const [interrupted,setInterrupted]=useState(false)
+  const [showLocked,setShowLocked]=useState(false)
+  const issueLock=useRef(false)
+  const inspectionId=inspection?.id
+  const tenantId=profile.tenant.id
+  const verifyScope=useMemo(()=>inspectionId?({inspectionId,leaseId:lease.id,tenantId,organizationId}):null,[inspectionId,lease.id,tenantId,organizationId])
+  useEffect(()=>{setShowLocked(false);setInterrupted(false);setVerification(null);setAck(false)},[lease.id,tenantId,organizationId])
+  useEffect(()=>{
+    setAck(false)
+    setVerification(null);setVerifyError('')
+    if(step!==4||!verifyScope||settlement||loading){setVerifyLoading(false);return}
+    let active=true
+    setVerifyLoading(true)
+    fetchMoveOutVerification(verifyScope).then(result=>{
+      if(active){setVerification(result);setInterrupted(false)}
+    }).catch(e=>{if(active)setVerifyError(e instanceof Error?e.message:'Verification unavailable.')})
+      .finally(()=>{if(active)setVerifyLoading(false)})
+    return ()=>{active=false}
+  },[step,verifyScope,settlement,loading,verifyRevision])
+  function retryVerification(){
+    if(busy||verifyLoading)return
+    setAck(false);setVerifyLoading(true);setVerifyRevision(v=>v+1)
+  }
+  function viewLocked(){
+    setShowLocked(true)
+    if(!financialReady){refresh();onRefresh()}
+  }
 
   async function mutation(run:()=>Promise<void>,message:string) {
     setBusy(true);setError('')
@@ -154,17 +184,29 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     finally{setBusy(false)}
   }
   async function processInvoice() {
-    if (!inspection || !complete || !ack || busy || settlement) return
-    setBusy(true);setError('')
+    if (!inspection || !verifyScope || !complete || !ack || busy || settlement || interrupted || issueLock.current || verifyLoading || verifyError || verification?.status!=='ready') return
+    issueLock.current=true
+    setBusy(true);setError('');setAck(false)
+    let attempted=false
     try {
+      // Re-read before submission; changed amounts require a fresh review.
+      const checked=await fetchMoveOutVerification(verifyScope)
+      setVerification(checked)
+      if(checked.status==='processed'){setShowLocked(true);refresh();onRefresh();return}
+      if(checked.status!=='ready')return
+      if(JSON.stringify(checked.figures)!==JSON.stringify(verification.figures)){
+        setNotice('Verified amounts changed. Review the updated settlement before issuing.');return
+      }
+      attempted=true
       const result = await processMoveOutInvoice(inspection.id)
-      setNotice(`Final invoice ${result.invoice_number ?? 'created'} processed and deposit allocations recorded.`)
-      setStep(5)
+      setShowLocked(true);setInterrupted(false)
+      setNotice(result.already_processed?'Final invoice already exists. Showing the recorded settlement.':'Final invoice processed and deposit allocations recorded.')
       refresh()
       onRefresh()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not process the final invoice.')
-    } finally {setBusy(false)}
+      if(attempted){setInterrupted(true);setVerification(null)}
+      else{setVerification(null);setVerifyError(e instanceof Error?e.message:'Verification unavailable.')}
+    } finally {issueLock.current=false;setBusy(false)}
   }
   async function sendSms() {
     if (!settlement || busy) return
@@ -182,7 +224,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     } finally {setBusy(false)}
   }
   async function closeout() {
-    if (!finalInvoice || !complete || !keysReturned || !vacated || busy) return
+    if (!financialReady || !finalInvoice || !complete || !keysReturned || !vacated || busy) return
     setBusy(true);setError('')
     try {
       await finalizeMoveOut(lease.id, finalInvoice.id, confirmedDate)
@@ -205,7 +247,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     date: inspection?.inspection_date?.slice(0,10) ?? inspectionDate,
     charges,
     previousArrears: settlement?.arrears_total ?? priorBalance,
-    deposit: settlement?.deposit_held ?? agreedDeposit,
+    deposit: settlement?.deposit_held ?? agreedDeposit ?? 0,
     applied: settlement?.deposit_applied ?? applied,
     refundable: settlement?.deposit_refundable ?? refund,
     payable: settlement?.tenant_payable ?? payable,
@@ -229,7 +271,7 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   }
   return (
     <div className={'mo-workspace'+(step===2?' mo-charge-workspace':'')}>
-      <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} charges drafted`:'Handover workspace'}</span></div>
+      <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):step===4?setStep(3):step===3?setStep(2):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':step===4?'Back to settlement':step===3?'Back to charges':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} charges drafted`:'Handover workspace'}</span></div>
       <section className="mo-card mo-tenancy">
         <div className="mo-identity"><div className="mo-avatar">{initials(profile.tenant.full_name)}</div><div><h2>{profile.tenant.full_name}</h2><p>{lease.propertyName} · {lease.buildingName} · Unit {lease.unitName}</p><div className="mo-identity-status"><Status status={lease.status}/>{complete&&<span className="mo-badge mo-ok"><Icon name="lock"/> Completed</span>}{!lease.notice_date&&!complete&&<span>No formal move-out notice yet</span>}</div></div></div>
         <div className="mo-tenancy-metrics"><div><p>Agreed deposit</p><strong>{money(agreedDeposit)}</strong></div><div><p>{step===1?'Inspection status':complete?'Final repair charges':'Proposed subtotal'}</p>{step===1?<span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'check_circle':inspection?'pending':'radio_button_unchecked'}/>{statusLabel}</span>:<strong>{money(subtotal)}</strong>}</div></div>
@@ -247,73 +289,16 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       </div>}
       {step===2 && inspection && <ChargeLedger charges={charges} inspection={inspection} busy={busy} onAdd={openNewCharge} onEdit={openEditCharge} onRemove={c=>{if(!complete&&!busy){setChargeError('');setRemoveCharge(c)}}} onComplete={()=>{if(!complete&&!busy){setChargeError('');setCompleteConfirmation(true)}}} onReview={()=>setStep(3)}/>}
 
-      {step===3 && <div className="grid lg:grid-cols-[minmax(0,2fr)_minmax(260px,1fr)] gap-5">
-        <div className="space-y-5">
-          <Panel><Heading icon="account_tree" title="Previous arrears" subtitle="Outstanding amount from the existing tenant invoice records."/>
-            <div className="rounded-xl bg-[#edf8f0] p-4">
-              <AmountRow label="Indicative historical balance" value={priorBalance} strong/>
-              {profile.invoices.filter(i=>i.status!=='void').slice(0,8).map(i=>
-                <div key={i.id} className="flex justify-between gap-3 mt-3 text-[11px] text-[#67776d]">
-                  <span>{i.invoice_number} · {dateLabel(i.billing_period_start)}</span><span>{money(i.outstanding_amount)}</span>
-                </div>)}
-            </div>
-            <div className="ts-soft-notice"><Icon name="info"/>
-              Previous invoice totals can include carried-forward debt. A server-side ledger must verify arrears from payments, invoice lines and source references before final processing.
-            </div>
-          </Panel>
-          <Panel><Heading icon="handyman" title="Inspection deductions" subtitle="Recorded charges from the completed or draft inspection."/>
-            {charges.map(c=><AmountRow key={c.id} label={c.title} value={c.amount}/>)}
-            <AmountRow label="Inspection subtotal" value={subtotal} strong/>
-          </Panel>
-          <Panel><Heading icon="water_drop" title="Additional final charges" subtitle="Final utilities or rent require verified billing records before they can be included."/>
-            <p className="ts-muted-note">No additional charges are invented. Any unbilled services will need a backed-up billing source and final meter readings.</p>
-          </Panel>
-        </div>
-        <div className="space-y-5">
-          <Panel><Heading icon="savings" title="Security deposit" subtitle="Held throughout the tenancy; applied only at the final settlement."/>
-            <AmountRow label="Agreed security deposit" value={agreedDeposit}/>
-            <AmountRow label="Indicative total obligations" value={obligations}/>
-            <AmountRow label="Indicative deposit applied" value={applied}/>
-            <div className="rounded-xl p-4 bg-[#e2f2e8] mt-3">
-              <p className="text-[10px] uppercase font-extrabold text-[#1e6a59]">{payable!==null&&payable>0?'Indicative tenant payable':'Indicative deposit refundable'}</p>
-              <strong className="block mt-1 text-2xl text-[#10211c]">{money(payable!==null&&payable>0?payable:refund)}</strong>
-              <p className="mt-2 text-[11px] text-[#547061]">Refunds, if any, are handled manually outside Dwellio. No B2C integration.</p>
-            </div>
-          </Panel>
-          <Panel><Heading icon="gpp_maybe" title="Review before issuing" subtitle="Do not lock financial records based on an unverified preview."/>
-            <button className="ts-button ts-button--primary w-full" onClick={()=>setStep(4)}>
-              Review processing <Icon name="arrow_forward"/></button>
-            <p className="ts-muted-note mt-3">Actual arrears, deposit applications and invoice lines must be snapshotted by the backend when processed.</p>
-          </Panel>
-        </div>
-      </div>}
-
-      {step===4 && <Panel className="max-w-4xl mx-auto">
-        <Heading icon="fact_check" title="Process final move-out invoice" subtitle="Review the charges, arrears and deposit before an official invoice is issued."/>
-        <div className="ts-detail-grid ts-detail-grid--four">
-          <div className="ts-detail"><div className="ts-detail-label">Inspection</div><div className="ts-detail-value">{complete?'Completed':'Not yet completed'}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Items</div><div className="ts-detail-value">{charges.length}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Charges</div><div className="ts-detail-value">{money(subtotal)}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Deposit</div><div className="ts-detail-value">{money(agreedDeposit)}</div></div>
-        </div>
-        <div className="ts-soft-notice"><Icon name="shield"/>
-          {settlement
-            ? 'An official invoice and deposit settlement have been recorded. The financial figures are locked.'
-            : 'Processing uses your server-side invoices, payment allocations and actual security deposit. The operation is atomic and refuses unreconciled balances. Verify the SQL migrations are installed before proceeding.'}
-        </div>
-        <label className="text-[12px] mt-5 flex items-start gap-3 p-4 rounded-xl bg-[#edf8f0]">
-          <input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/>
-          I have reviewed the inspection charges, outstanding invoices and security deposit.
-        </label>
-        <div className="flex flex-wrap gap-3 justify-end mt-5">
-          <button type="button" className="ts-button ts-button--secondary" onClick={()=>setStep(3)}>Back to settlement</button>
-          <button type="button" className="ts-button ts-button--primary"
-            disabled={busy || !complete || !ack || !!settlement}
-            onClick={()=>void processInvoice()}>
-            <Icon name="verified"/> {busy?'Processing…':settlement?'Invoice processed':'Confirm & Process Invoice'}
-          </button>
-        </div>
-      </Panel>}
+      {step===3 && (financialReady&&settlement&&finalInvoice
+        ? <LockedStatement number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} figures={settlement} charges={charges} onBack={()=>setStep(2)} onContinue={()=>setStep(5)}/>
+        : settlement ? <section className="mo-card mo-set-card"><h3>Recorded settlement</h3><p>The linked statement needs to be reloaded.</p><button className="ra-button ra-primary" onClick={()=>setStep(4)}>View recorded settlement</button></section> : <SettlementWorksheet figures={draft} charges={charges} busy={busy} onContinue={()=>setStep(4)}/>)}
+      {step===4 && (financialReady&&settlement&&finalInvoice
+        ? showLocked
+          ? <LockedStatement number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} figures={settlement} charges={charges} onBack={()=>setStep(3)} onContinue={()=>setStep(5)}/>
+          : <AlreadyProcessed number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} onBack={()=>setStep(3)} onView={viewLocked}/>
+        : settlement
+          ? <section className="mo-card mo-set-card" role="alert"><h3>Recorded settlement unavailable</h3><p>The settlement exists but its linked statement could not be verified. Processing is blocked to protect the ledger.</p><button className="ra-button ra-primary" onClick={viewLocked}><Icon name="refresh"/> Reload locked statement</button></section>
+          : <ProcessInvoiceView verification={verification} loading={verifyLoading} error={verifyError} interrupted={interrupted} complete={complete} completedAt={inspection?.completed_at??null} charges={charges} busy={busy} ack={ack} onAck={setAck} onBack={()=>setStep(3)} onCharges={()=>setStep(2)} onRetry={retryVerification} onProcess={()=>void processInvoice()} onLocked={viewLocked}/>)}
 
       {step===5 && <div className="space-y-5">
         <Panel>

@@ -36,7 +36,7 @@ export function InspectionProgress({step, started, complete, processed, busy, on
     <div className="mo-progress-caption"><strong>Step {step} of 7 · {inspectionStages[step-1]}</strong>{step<7&&<span>Next: {inspectionStages[step]}</span>}</div>
     <ol>{inspectionStages.map((label,i)=>{
       const n=i+1, done=(n===1&&started)||(n===2&&complete)||(n===3&&processed)||(n===4&&processed)
-      const enabled=n===1||(n===2&&started)||(n>=3&&complete)
+      const enabled=n===1||(n===2&&started)||(n===3&&complete)||(n===4&&started)||(n>=5&&processed)
       return <li key={label}><button type="button" aria-label={label} aria-current={n===step?'step':undefined} className={n===step?'current':done?'done':''} disabled={!enabled||busy} onClick={()=>onStep(n)}><span className="mo-stage-number">{done&&n!==step?<Icon name="check"/>:n}</span><span className="mo-stage-label">{label}</span></button></li>
     })}</ol>
   </nav>

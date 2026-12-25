@@ -213,6 +213,34 @@ export async function finalizeMoveOut(
   return data
 }
 
+export type SettlementFigures = Pick<MoveOutSettlement, 'arrears_total'|'inspection_total'|'additional_total'|'deposit_held'|'deposit_applied'|'tenant_payable'|'deposit_refundable'>
+export type MoveOutVerification =
+  | {status:'ready'; figures:SettlementFigures; verified_at:string}
+  | {status:'blocked'; issues:string[]}
+  | {status:'processed'; invoice_id:string; invoice_number:string; issued_at:string|null}
+
+export function validSettlementFigures(raw:unknown): raw is SettlementFigures {
+  if (!raw || typeof raw!=='object') return false
+  const f=raw as SettlementFigures
+  const fields=['arrears_total','inspection_total','additional_total','deposit_held','deposit_applied','tenant_payable','deposit_refundable'] as const
+  if(!fields.every(k=>typeof f[k]==='number'&&Number.isFinite(f[k])&&f[k]>=0&&Number.isSafeInteger(Math.round(f[k]*100))&&Math.abs(f[k]*100-Math.round(f[k]*100))<0.001))return false
+  const cents=(k:typeof fields[number])=>Math.round(f[k]*100)
+  const total=cents('arrears_total')+cents('inspection_total')+cents('additional_total')
+  const held=cents('deposit_held')
+  return cents('deposit_applied')===Math.min(total,held)&&cents('tenant_payable')===Math.max(0,total-held)&&cents('deposit_refundable')===Math.max(0,held-total)
+}
+export async function fetchMoveOutVerification(scope:{inspectionId:string;leaseId:string;tenantId:string;organizationId:string}):Promise<MoveOutVerification>{
+  const {data,error}=await supabase.rpc('preview_move_out_invoice',{p_inspection_id:scope.inspectionId})
+  if(error)throw new Error('Ledger and deposit verification unavailable. Try again.')
+  if(!data||data.inspection_id!==scope.inspectionId||data.lease_id!==scope.leaseId||data.tenant_id!==scope.tenantId||data.organization_id!==scope.organizationId)
+    throw new Error('Verification response did not match this tenancy.')
+  if(data.status==='ready'&&validSettlementFigures(data.figures)&&typeof data.verified_at==='string'&&Number.isFinite(Date.parse(data.verified_at)))return {status:'ready',figures:data.figures,verified_at:data.verified_at}
+  if(data.status==='blocked'&&Array.isArray(data.issues)&&data.issues.length&&data.issues.every((x:unknown)=>typeof x==='string'))return {status:'blocked',issues:data.issues}
+  if(data.status==='processed'&&typeof data.invoice_id==='string'&&data.invoice_id&&typeof data.invoice_number==='string'&&data.invoice_number)
+    return {status:'processed',invoice_id:data.invoice_id,invoice_number:data.invoice_number,issued_at:typeof data.issued_at==='string'?data.issued_at:null}
+  throw new Error('The server did not return a verified settlement status.')
+}
+
 export type ProcessMoveOutInvoiceResult = {
   invoice_id: string
   invoice_number?: string
