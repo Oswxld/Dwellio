@@ -5,42 +5,24 @@ import {
   addMoveOutCharge, beginMoveOutInspection, editMoveOutCharge,
   fetchMoveOutWorkspace, removeMoveOutCharge, updateMoveOutInspection, finalizeMoveOut,
   processMoveOutInvoice, sendMoveOutInvoiceSms, fetchMoveOutVerification, validSettlementFigures,
-  type MoveOutVerification,
+  fetchMoveOutSmsPreview, fetchMoveOutSmsDelivery,
+  type MoveOutVerification, type MoveOutSmsDelivery, type MoveOutSmsPreview,
   type MoveOutCharge, type MoveOutWorkspace,
 } from '../data/moveOutRepository'
-import { Icon, dateLabel, initials, money, kenyaDate, Status } from './tenantUi'
+import { Icon, initials, money, kenyaDate, Status } from './tenantUi'
 import ResidentSheet from './ResidentSheet'
 import { ChargeLedger, InspectionProgress, inspectionTimestamp, parseRepairAmount, projectedChargeSubtotal, RepairChargeRemovalSummary } from './MoveOutInspectionViews'
 import { AlreadyProcessed, LockedStatement, ProcessInvoiceView, SettlementWorksheet, indicativeFigures } from './MoveOutSettlementViews'
-import { downloadMoveOutDraftPdf, printMoveOutDraft } from './moveOutDocuments'
+import { downloadMoveOutDraftPdf, printMoveOutDraft, type MoveOutDocument } from './moveOutDocuments'
+import { FinalDocumentView, SmsDeliveryView, CloseoutView, CloseoutConfirmation, CloseoutComplete, smsViewState, validCloseoutDate } from './MoveOutCompletionViews'
 
-type Props = { organizationId: string; profile: TenantProfile; lease: TenantLease; onRefresh: () => void }
+type Props = { organizationId: string; organizationName?: string; profile: TenantProfile; lease: TenantLease; onRefresh: () => void }
 type Step = 1|2|3|4|5|6|7
 
 function Panel({ children, className='' }: {children:ReactNode;className?:string}) {
   return <section className={`ts-surface ts-info-card ${className}`}>{children}</section>
 }
-function Heading({icon,title,subtitle,aside}:{
-  icon:string;title:string;subtitle:string;aside?:ReactNode
-}) {
-  return <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-    <div className="flex items-start gap-3">
-      <span className="ts-card-icon"><Icon name={icon}/></span>
-      <div><h3 className="font-['Newsreader'] text-[25px] leading-tight font-semibold text-[#10211c]">{title}</h3>
-        <p className="text-[12px] text-[#737875] leading-6">{subtitle}</p></div>
-    </div>{aside}
-  </div>
-}
-function AmountRow({label,value,strong=false}: {label:string;value:number|null;strong?:boolean}) {
-  return <div className={`flex justify-between items-center gap-4 py-2.5 text-[12px] ${strong?'border-t border-[#dcece2] mt-1 pt-4 font-extrabold text-[#10211c]':'text-[#506459]'}`}>
-    <span>{label}</span><strong className="tabular-nums text-right">{money(value)}</strong>
-  </div>
-}
-function Chip({children}: {children:ReactNode}) {
-  return <span className="inline-flex items-center rounded-full bg-[#e2f2e8] px-3 py-1.5 text-[11px] font-extrabold text-[#1e6a59]">{children}</span>
-}
-
-export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Props) {
+export default function MoveOutSuite({organizationId,organizationName,profile,lease,onRefresh}:Props) {
   const [searchParams,setSearchParams] = useSearchParams()
   const requestedStep=Number(searchParams.get('step'))
   const urlStep:Step=Number.isInteger(requestedStep) && requestedStep >= 1 && requestedStep <= 7
@@ -71,7 +53,14 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const [vacated,setVacated] = useState(false)
   const [confirmedDate,setConfirmedDate] = useState(kenyaDate())
   const [closeConfirmation,setCloseConfirmation] = useState(false)
-  const [smsConfirmation,setSmsConfirmation] = useState(false)
+  const [smsPreview,setSmsPreview]=useState<MoveOutSmsPreview|null>(null)
+  const [smsRow,setSmsRow]=useState<MoveOutSmsDelivery|null>(null)
+  const [smsLoading,setSmsLoading]=useState(false)
+  const [smsError,setSmsError]=useState('')
+  const [smsPending,setSmsPending]=useState(false)
+  const [uncertainFloor,setUncertainFloor]=useState<number|null>(null)
+  const smsLock=useRef(false)
+  const closeLock=useRef(false)
 
   const refresh = useCallback(() => {setLoading(true);setRevision(v => v+1)},[])
   useEffect(() => {
@@ -97,11 +86,6 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const charges = workspace?.charges ?? []
   const subtotal = useMemo(() => projectedChargeSubtotal(charges),[charges])
   const settlement = workspace?.settlement ?? null
-  const arrearSources = (workspace?.arrearSources ?? []).map(row => ({
-    invoiceNumber: profile.invoices.find(invoice => invoice.id === row.source_invoice_id)?.invoice_number
-      ?? row.source_invoice_id.slice(0,8),
-    amount: row.amount,
-  }))
   // Estimates never authorize posting. Only the server verification does.
   const priorBalance = profile.balanceIssue ? null : profile.balance
   const agreedDeposit = Number.isFinite(Number(lease.deposit_amount))&&lease.deposit_amount!=null ? Math.max(0,Number(lease.deposit_amount)) : null
@@ -112,8 +96,8 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
   const finalInvoice = profile.invoices.find(i =>
     i.id===settlement?.invoice_id&&i.lease_id === lease.id && i.tenant_id===profile.tenant.id && i.invoice_type === 'move_out' && i.status !== 'void',
   ) ?? null
-  const financialReady = !!settlement && settlement.lease_id===lease.id && settlement.inspection_id===inspection?.id && !!finalInvoice && validSettlementFigures(settlement)
-  const step:Step = !inspection ? 1 : urlStep>4&&!financialReady ? 4 : urlStep
+  const financialReady = complete && !!settlement && settlement.lease_id===lease.id && settlement.inspection_id===inspection?.id && !!finalInvoice && validSettlementFigures(settlement)
+  const step:Step = !inspection ? 1 : urlStep
   const [verification,setVerification]=useState<MoveOutVerification|null>(null)
   const [verifyLoading,setVerifyLoading]=useState(false)
   const [verifyError,setVerifyError]=useState('')
@@ -208,51 +192,94 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
       else{setVerification(null);setVerifyError(e instanceof Error?e.message:'Verification unavailable.')}
     } finally {issueLock.current=false;setBusy(false)}
   }
-  async function sendSms() {
-    if (!settlement || busy) return
-    setBusy(true);setError('')
+  const finalInvoiceId=financialReady?finalInvoice?.id:null
+  const recordedDelivery=smsRow?.invoice_id===finalInvoiceId?smsRow:workspace?.smsDelivery?.invoice_id===finalInvoiceId?workspace.smsDelivery:null
+  const preview=smsPreview?.invoice_id===finalInvoiceId?smsPreview:null
+  const uncertain=uncertainFloor!==null
+  const smsState=smsViewState({delivery:recordedDelivery,pending:smsPending,uncertain,loading:smsLoading,preview})
+  const closure=financialReady&&lease.status==='terminated'&&workspace?.closure?.invoice_id===finalInvoiceId&&workspace.closure.lease_id===lease.id&&workspace.closure.inspection_id===inspection?.id?workspace.closure:null
+  useEffect(()=>{
+    setSmsPreview(null);setSmsRow(null);setUncertainFloor(null);setSmsError('')
+    setKeysReturned(false);setVacated(false);setConfirmedDate(kenyaDate());setCloseConfirmation(false)
+  },[finalInvoiceId,lease.id,organizationId])
+  useEffect(()=>{
+    if(step!==6||!finalInvoiceId||loading)return
+    let active=true
+    setSmsLoading(true);setSmsError('')
+    fetchMoveOutSmsPreview(finalInvoiceId,organizationId).then(result=>{if(active)setSmsPreview(result)})
+      .catch(e=>{if(active){setSmsPreview(null);setSmsError(e instanceof Error?e.message:'Could not load SMS preview.')}})
+      .finally(()=>{if(active)setSmsLoading(false)})
+    return ()=>{active=false}
+  },[step,finalInvoiceId,organizationId,loading])
+
+  async function checkSms() {
+    if(!finalInvoiceId||smsLock.current||busy)return
+    smsLock.current=true;setBusy(true);setSmsError('')
     try {
-      const result = await sendMoveOutInvoiceSms(settlement.invoice_id)
-      setSmsConfirmation(false)
-      setNotice(result.status === 'accepted'
-        ? 'Move-out summary accepted by the SMS provider. Handset delivery is unconfirmed.'
-        : `SMS status: ${result.status}. ${result.reason ?? ''}`)
-      refresh()
-    } catch(e) {
-      setError(e instanceof Error ? e.message : 'Unable to send move-out statement.')
-      setSmsConfirmation(false)
-    } finally {setBusy(false)}
+      const row=await fetchMoveOutSmsDelivery(finalInvoiceId)
+      setSmsRow(row)
+      if(row?.status==='accepted'||(row?.status==='failed'&&(uncertainFloor===null||row.attempt_count>uncertainFloor)))setUncertainFloor(null)
+      else if(uncertainFloor!==null)setSmsError('No definitive result for the latest attempt is recorded yet. Resending remains locked.')
+      try {setSmsPreview(await fetchMoveOutSmsPreview(finalInvoiceId,organizationId))}
+      catch(e){setSmsPreview(null);setSmsError(e instanceof Error?e.message:'SMS preview unavailable.')}
+    }catch(e){setSmsError(e instanceof Error?e.message:'Could not check delivery status.')}
+    finally{smsLock.current=false;setBusy(false)}
+  }
+  async function sendSms() {
+    if(!finalInvoiceId||!preview?.can_send||busy||smsLock.current||!['ready','failed'].includes(smsState))return
+    smsLock.current=true;setBusy(true);setSmsError('')
+    let floor=recordedDelivery?.attempt_count??0
+    let attempted=false
+    try{
+      const fresh=await fetchMoveOutSmsPreview(finalInvoiceId,organizationId)
+      setSmsPreview(fresh)
+      if(!fresh.can_send||fresh.message!==preview.message||fresh.recipient_mask!==preview.recipient_mask){setSmsError('The recipient or summary changed. Review the updated preview before sending.');return}
+      const before=await fetchMoveOutSmsDelivery(finalInvoiceId)
+      setSmsRow(before)
+      if(before&&before.status!=='failed')return
+      floor=before?.attempt_count??floor
+      attempted=true;setSmsPending(true)
+      const result=await sendMoveOutInvoiceSms(finalInvoiceId)
+      const row=await fetchMoveOutSmsDelivery(finalInvoiceId)
+      setSmsRow(row)
+      if(row?.status==='accepted'||(row?.status==='failed'&&row.attempt_count>(before?.attempt_count??floor)))setUncertainFloor(null)
+      else if(result.status==='skipped'&&(!row||row.status==='failed'))setSmsError(result.reason||'SMS was not submitted. Review the status before retrying.')
+      else setUncertainFloor(before?.attempt_count??floor)
+    }catch(e){
+      if(attempted){setUncertainFloor(floor);setSmsError('The submission outcome is uncertain. Check the recorded receipt before retrying.')}
+      else setSmsError(e instanceof Error?e.message:'Could not verify the SMS preview.')
+    }finally{smsLock.current=false;setSmsPending(false);setBusy(false)}
   }
   async function closeout() {
-    if (!financialReady || !finalInvoice || !complete || !keysReturned || !vacated || busy) return
-    setBusy(true);setError('')
+    if(!financialReady||!finalInvoice||!complete||!canStart||closure||!keysReturned||!vacated||!validCloseoutDate(confirmedDate,lease.start_date)||busy||closeLock.current)return
+    closeLock.current=true;setBusy(true);setError('')
     try {
-      await finalizeMoveOut(lease.id, finalInvoice.id, confirmedDate)
+      await finalizeMoveOut(lease.id,finalInvoice.id,confirmedDate)
       setCloseConfirmation(false)
-      setNotice('Move-out finalized: lease terminated and unit marked vacant.')
-      onRefresh()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to finalize move-out.')
-    } finally {setBusy(false)}
+      setNotice('Closeout recorded. Reloading the verified tenancy record.')
+      refresh();onRefresh()
+    }catch(e){setError(e instanceof Error?e.message:'Could not verify closeout. Refresh the resident record before retrying.')}
+    finally{closeLock.current=false;setBusy(false)}
   }
 
-  const doc = {
-    invoiceNumber: finalInvoice?.invoice_number ?? 'DRAFT - Not issued',
-    final: financialReady,
-    arrearSources,
-    tenantName: profile.tenant.full_name,
-    phone: profile.tenant.phone,
-    property: lease.propertyName,
-    unit: lease.unitName,
-    date: inspection?.inspection_date?.slice(0,10) ?? inspectionDate,
-    charges,
-    previousArrears: settlement?.arrears_total ?? priorBalance,
-    deposit: settlement?.deposit_held ?? agreedDeposit ?? 0,
-    applied: settlement?.deposit_applied ?? applied,
-    refundable: settlement?.deposit_refundable ?? refund,
-    payable: settlement?.tenant_payable ?? payable,
+  const doc:MoveOutDocument={
+    invoiceNumber:finalInvoice?.invoice_number??'Unassigned (Draft)',
+    final:financialReady,
+    organizationName:organizationName||'Dwellio',
+    tenantName:profile.tenant.full_name,
+    property:lease.propertyName,building:lease.buildingName,unit:lease.unitName,
+    date:inspection?.inspection_date?.slice(0,10)??inspectionDate,
+    issuedAt:finalInvoice?.issued_at??null,
+    previousArrears:financialReady?settlement!.arrears_total:priorBalance,
+    inspectionTotal:financialReady?settlement!.inspection_total:subtotal,
+    additionalTotal:financialReady?settlement!.additional_total:0,
+    deposit:financialReady?settlement!.deposit_held:agreedDeposit,
+    applied:financialReady?settlement!.deposit_applied:applied,
+    refundable:financialReady?settlement!.deposit_refundable:refund,
+    payable:financialReady?settlement!.tenant_payable:payable,
   }
-
+  function printDocument(){try{printMoveOutDraft(doc)}catch(e){setError(e instanceof Error?e.message:'Could not open the print sheet.')}}
+  function downloadDocument(){try{downloadMoveOutDraftPdf(doc)}catch(e){setError(e instanceof Error?e.message:'Could not prepare the PDF.')}}
   if(loading)return <Panel><button className="mo-link" onClick={()=>setSearchParams({view:'overview'})}><Icon name="arrow_back"/> Back to resident record</button><p role="status" className="mo-muted">Loading inspection workspace…</p></Panel>
   if(loadError||!workspace?.schemaReady)return <section className="mo-card mo-empty" role="alert"><span className="mo-empty-icon mo-error"><Icon name="cloud_off"/></span><h3>Could not load inspection workspace</h3><p>{loadError||workspace?.error||'Inspection storage is unavailable.'}</p><button className="ra-button ra-primary" onClick={refresh}><Icon name="refresh"/> Retry</button><button className="mo-link" onClick={()=>setSearchParams({view:'overview'})}>Back to resident record</button></section>
   if(!inspection&&!canStart)return <section className="mo-card mo-empty"><span className="mo-empty-icon"><Icon name="person_off"/></span><h3>Inspection setup cannot start</h3><p>There is no active or eligible tenancy for this handover. Inspections must be linked to an eligible tenancy.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to={'/properties/'+lease.propertyId}>View property units</Link></div></section>
@@ -270,13 +297,13 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
     finally{setBusy(false)}
   }
   return (
-    <div className={'mo-workspace'+(step===2?' mo-charge-workspace':'')}>
-      <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):step===4?setStep(3):step===3?setStep(2):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':step===4?'Back to settlement':step===3?'Back to charges':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} charges drafted`:'Handover workspace'}</span></div>
+    <div className={'mo-workspace'+(step===2?' mo-charge-workspace':step>=5?' mo-completion-workspace':'')}>
+      <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):step===4?setStep(3):step===3?setStep(2):step>=5?setStep((step-1) as Step):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':step===4?'Back to settlement':step===3?'Back to charges':step===5?'Back to statement':step===6?'Back to documents':step===7?'Back to SMS':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} charges drafted`:'Handover workspace'}</span></div>
       <section className="mo-card mo-tenancy">
         <div className="mo-identity"><div className="mo-avatar">{initials(profile.tenant.full_name)}</div><div><h2>{profile.tenant.full_name}</h2><p>{lease.propertyName} · {lease.buildingName} · Unit {lease.unitName}</p><div className="mo-identity-status"><Status status={lease.status}/>{complete&&<span className="mo-badge mo-ok"><Icon name="lock"/> Completed</span>}{!lease.notice_date&&!complete&&<span>No formal move-out notice yet</span>}</div></div></div>
         <div className="mo-tenancy-metrics"><div><p>Agreed deposit</p><strong>{money(agreedDeposit)}</strong></div><div><p>{step===1?'Inspection status':complete?'Final repair charges':'Proposed subtotal'}</p>{step===1?<span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'check_circle':inspection?'pending':'radio_button_unchecked'}/>{statusLabel}</span>:<strong>{money(subtotal)}</strong>}</div></div>
       </section>
-      <InspectionProgress step={step} started={!!inspection} complete={complete} processed={financialReady} busy={busy} onStep={n=>setStep(n as Step)}/>
+      <InspectionProgress step={step} started={!!inspection} complete={complete} processed={financialReady} smsDone={recordedDelivery?.status==='accepted'} closed={!!closure} busy={busy} onStep={n=>setStep(n as Step)}/>
       {error && <div role="alert" className="mo-banner mo-error"><Icon name="error"/>{error}</div>}
       {notice && <div role="status" className="mo-banner mo-ok"><Icon name="check_circle"/>{notice}<button type="button" aria-label="Dismiss notification" onClick={()=>setNotice('')}><Icon name="close"/></button></div>}
       {step===1 && <div className="mo-setup-grid">
@@ -300,140 +327,14 @@ export default function MoveOutSuite({organizationId,profile,lease,onRefresh}:Pr
           ? <section className="mo-card mo-set-card" role="alert"><h3>Recorded settlement unavailable</h3><p>The settlement exists but its linked statement could not be verified. Processing is blocked to protect the ledger.</p><button className="ra-button ra-primary" onClick={viewLocked}><Icon name="refresh"/> Reload locked statement</button></section>
           : <ProcessInvoiceView verification={verification} loading={verifyLoading} error={verifyError} interrupted={interrupted} complete={complete} completedAt={inspection?.completed_at??null} charges={charges} busy={busy} ack={ack} onAck={setAck} onBack={()=>setStep(3)} onCharges={()=>setStep(2)} onRetry={retryVerification} onProcess={()=>void processInvoice()} onLocked={viewLocked}/>)}
 
-      {step===5 && <div className="space-y-5">
-        <Panel>
-          <Heading icon="article" title="Final settlement statement" subtitle={financialReady?'Official settlement from your finalized invoice.':'Draft preview until the final invoice has been processed.'}/>
-          <div className={`rounded-xl p-3 text-[12px] font-extrabold mb-4 ${financialReady?'bg-[#e2f2e8] text-[#1e6a59]':'bg-[#fff7df] text-[#795e13]'}`}>
-            {financialReady?`FINALIZED · ${finalInvoice?.invoice_number}`:'DRAFT — NOT A FINAL INVOICE'}
-          </div>
-          <div className="flex flex-wrap justify-between gap-4 border-b border-[#dcece2] pb-5">
-            <div><h3 className="font-['Newsreader'] text-3xl text-[#10211c]">Dwellio</h3><p className="text-[12px] text-[#737875]">{lease.propertyName}</p></div>
-            <div className="text-right"><p className="ts-eyebrow">Move-out settlement statement</p><strong className="text-[12px]">{financialReady?finalInvoice?.invoice_number:'Not issued'}</strong>
-              <p className="text-[11px] text-[#737875]">{dateLabel(inspection?.inspection_date?.slice(0,10)??inspectionDate)}</p></div>
-          </div>
-          <div className="mt-5 grid sm:grid-cols-2 gap-4">
-            <div><p className="ts-eyebrow">Tenant</p><strong>{profile.tenant.full_name}</strong><p className="text-[12px] text-[#737875]">{profile.tenant.phone}</p></div>
-            <div><p className="ts-eyebrow">Property / unit</p><strong>{lease.propertyName}</strong><p className="text-[12px] text-[#737875]">{lease.unitName}</p></div>
-          </div>
-          <div className="mt-6">{charges.map(c=><AmountRow key={c.id} label={c.title+(c.description?` — ${c.description}`:'')} value={c.amount}/>)}
-            <AmountRow label="Inspection charges" value={subtotal} strong/>
-            {arrearSources.map(src=><AmountRow key={src.invoiceNumber} label={`Unpaid source: ${src.invoiceNumber}`} value={src.amount}/>)}
-            <AmountRow label="Previous arrears" value={doc.previousArrears}/>
-            <AmountRow label="Security deposit" value={doc.deposit}/>
-            <AmountRow label="Deposit applied" value={doc.applied}/>
-            <AmountRow label="Tenant payable" value={doc.payable}/>
-            <AmountRow label="Deposit refundable (manual)" value={doc.refundable}/>
-          </div>
-        </Panel>
-        <div className="flex flex-wrap gap-3 justify-end">
-          <button type="button" className="ts-button ts-button--secondary"
-            onClick={()=>printMoveOutDraft(doc)}><Icon name="print"/> {financialReady?'Print invoice':'Print draft'}</button>
-          <button type="button" className="ts-button ts-button--primary"
-            onClick={()=>downloadMoveOutDraftPdf(doc)}><Icon name="download"/> {financialReady?'Download invoice PDF':'Download draft PDF'}</button>
-          <button type="button" className="ts-button ts-button--secondary" onClick={()=>setStep(6)}>SMS preview <Icon name="arrow_forward"/></button>
-        </div>
-      </div>}
-
-      {step===6 && <Panel>
-        <Heading icon="sms" title="Final invoice via SMS" subtitle="One included SMS summarizes the amount owed and refundable deposit."/>
-        <div className="grid sm:grid-cols-2 gap-4 mb-5">
-          <div className="ts-detail"><div className="ts-detail-label">Recipient</div><div className="ts-detail-value">{profile.tenant.full_name}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Phone</div><div className="ts-detail-value">{profile.tenant.phone}</div></div>
-        </div>
-        <div className="rounded-xl bg-[#edf8f0] p-5 whitespace-pre-wrap font-mono text-[11px] leading-6 text-[#304c3e]">
-          {financialReady
-            ? 'Dwellio move-out: Amount owed KSh '+Number(doc.payable).toFixed(2)+'. Refundable deposit KSh '+Number(doc.refundable).toFixed(2)+'. Contact management for the full statement.'
-            : 'Finalize the settlement to preview the SMS.'}
-        </div>
-        <div className="ts-soft-notice"><Icon name="info"/>
-          The full statement remains available in the previous step. The SMS uses the finalized settlement and counts towards the monthly allowance. Provider acceptance does not guarantee handset delivery.
-        </div>
-        <div className="flex justify-end gap-3 mt-4">
-          <button className="ts-button ts-button--primary"
-            disabled={!financialReady || busy || (!!workspace?.smsDelivery && workspace.smsDelivery.status!=='failed')}
-            title={!financialReady?'Process the official settlement first':'Only failed SMS submissions may be retried'}
-            onClick={()=>setSmsConfirmation(true)}>
-            <Icon name="send"/> {workspace?.smsDelivery?.status==='failed'?'Retry failed SMS':'Send finalized SMS'}
-          </button>
-          {workspace?.smsDelivery && <Chip>{`SMS: ${workspace.smsDelivery.status} · attempt ${workspace.smsDelivery.attempt_count}`}</Chip>}
-          <button className="ts-button ts-button--secondary" onClick={()=>setStep(7)}>Continue to closeout <Icon name="arrow_forward"/></button>
-        </div>
-      </Panel>}
-
-      {step===7 && <Panel className="max-w-4xl mx-auto">
-        <Heading icon="lock_reset" title="Closeout & vacate" subtitle="Official termination is a separate, permission-checked operation after processing the final invoice."/>
-        <div className="ts-detail-grid">
-          <div className="ts-detail"><div className="ts-detail-label">Tenant</div><div className="ts-detail-value">{profile.tenant.full_name}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Lease status</div><div className="ts-detail-value">{lease.status.replaceAll('_',' ')}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Unit</div><div className="ts-detail-value">{lease.propertyName} · {lease.unitName}</div></div>
-          <div className="ts-detail"><div className="ts-detail-label">Final invoice</div><div className="ts-detail-value">{finalInvoice?.invoice_number ?? 'Not processed'}</div></div>
-        </div>
-        <label className="block text-[12px] font-bold text-[#42594d] mt-5">Actual handover date
-          <input type="date" value={confirmedDate} onChange={e=>setConfirmedDate(e.target.value)}
-            className="mt-2 block rounded-xl border border-[#dcece2] p-3 bg-[#edf8f0]"/>
-        </label>
-        <div className="space-y-3 mt-5">
-          <label className="flex gap-3 items-center text-[12px]"><input type="checkbox" checked={keysReturned} onChange={e=>setKeysReturned(e.target.checked)}/> Keys and access devices surrendered</label>
-          <label className="flex gap-3 items-center text-[12px]"><input type="checkbox" checked={vacated} onChange={e=>setVacated(e.target.checked)}/> Tenant has physically vacated the unit</label>
-        </div>
-        <div className="ts-soft-notice"><Icon name="warning"/>
-          Finalize Move-Out must atomically set leases.status to terminated, record terminated_at and move_out_date, and mark the unit vacant only when no conflicting occupancy or reservation exists. Outstanding debt and manual refund obligations must remain recorded.
-        </div>
-        <div className="flex flex-wrap justify-end gap-3 mt-6">
-          <button className="ts-button ts-button--secondary" onClick={()=>setStep(5)}>View statement</button>
-          <button className="ts-button ts-button--primary"
-            disabled={busy || !complete || !keysReturned || !vacated || !finalInvoice || lease.status === 'terminated'}
-            title={!finalInvoice?'A processed, non-void move-out invoice is required before closeout.':'Terminate lease and release the unit'}
-            onClick={()=>setCloseConfirmation(true)}>
-            <Icon name="lock_reset"/> {lease.status==='terminated'?'Tenancy closed':'Finalize Move-Out'}
-          </button>
-        </div>
-      </Panel>}
-
-      {smsConfirmation && <div className="ts-modal-shade">
-        <div className="ts-modal" role="dialog" aria-modal="true" aria-label="Confirm move-out SMS">
-          <div className="ts-modal-heading"><span className="ts-card-icon"><Icon name="sms"/></span>
-            <div><p className="ts-eyebrow">Move-out SMS</p><h2>Send move-out summary?</h2></div>
-            <button type="button" className="ts-icon-button" disabled={busy}
-              onClick={()=>setSmsConfirmation(false)} aria-label="Close"><Icon name="close"/></button>
-          </div>
-          <p className="ts-muted-note">
-            Send the final balance and refundable deposit to {profile.tenant.full_name} at {profile.tenant.phone}.
-            No invoice portal link is included. All amounts come from the finalized backend snapshot.
-          </p>
-          <div className="ts-modal-actions">
-            <button className="ts-button ts-button--secondary" disabled={busy}
-              onClick={()=>setSmsConfirmation(false)}>Cancel</button>
-            <button className="ts-button ts-button--primary" disabled={busy}
-              onClick={()=>void sendSms()}>{busy?'Sending…':'Confirm SMS send'}</button>
-          </div>
-        </div>
-      </div>}
-      
-      {closeConfirmation && <div className="ts-modal-shade">
-        <div className="ts-modal" role="dialog" aria-modal="true" aria-label="Confirm tenancy termination">
-          <div className="ts-modal-heading"><span className="ts-card-icon"><Icon name="lock_reset"/></span>
-            <div><p className="ts-eyebrow">Final confirmation</p><h2>Terminate Lease & Vacate Unit?</h2></div>
-            <button type="button" className="ts-icon-button" disabled={busy}
-              onClick={()=>setCloseConfirmation(false)} aria-label="Close"><Icon name="close"/></button>
-          </div>
-          <p className="ts-muted-note">
-            This authorized action sets the lease status to terminated, records its termination date and marks
-            { ' ' }{lease.unitName} as vacant only if there is no conflicting live or reserved tenancy.
-            Financial history, unpaid balances and any manual refund obligations remain recorded.
-          </p>
-          <div className="ts-soft-notice"><Icon name="shield"/>
-            Inspection completed · Invoice {finalInvoice?.invoice_number ?? 'not available'} · Move-out date {dateLabel(confirmedDate)}
-          </div>
-          {error && <p role="alert" className="ts-form-error">{error}</p>}
-          <div className="ts-modal-actions">
-            <button className="ts-button ts-button--secondary" disabled={busy}
-              onClick={()=>setCloseConfirmation(false)}>Cancel</button>
-            <button className="ts-button ts-button--primary" disabled={busy}
-              onClick={()=>void closeout()}>{busy?'Finalizing…':'Terminate Lease & Mark Unit Vacant'}</button>
-          </div>
-        </div>
-      </div>}
+      {step===5 && (settlement&&!financialReady
+        ? <section className="mo-card mo-completion-card" role="alert"><h2>Recorded statement unavailable</h2><p>The linked invoice could not be verified. The official document remains blocked.</p><button className="ra-button ra-primary" onClick={()=>{refresh();onRefresh()}}><Icon name="refresh"/> Reload statement</button></section>
+        : <FinalDocumentView doc={doc} busy={busy} onPrint={printDocument} onDownload={downloadDocument} onBack={()=>setStep(4)} onNext={()=>setStep(6)}/>)}
+      {step===6 && <SmsDeliveryView state={financialReady?smsState:'blocked'} preview={preview} delivery={recordedDelivery} reference={doc.invoiceNumber} tenantName={doc.tenantName} phone={profile.tenant.phone} error={smsError} busy={busy||smsLoading} onSend={()=>void sendSms()} onRetry={()=>void sendSms()} onCheck={()=>finalInvoiceId?void checkSms():setStep(4)} onContinue={()=>setStep(7)}/>}
+      {step===7 && (closure
+        ? <CloseoutComplete doc={doc} closure={closure} propertyId={lease.propertyId} unitId={lease.unit_id} onStatement={()=>setStep(5)} onDownload={downloadDocument}/>
+        : <CloseoutView doc={doc} leaseStatus={lease.status} unit={lease.unitName} startDate={lease.start_date} date={confirmedDate} keys={keysReturned} vacated={vacated} busy={busy} complete={complete} onDate={setConfirmedDate} onKeys={setKeysReturned} onVacated={setVacated} onProcess={()=>setStep(4)} onStatement={()=>setStep(5)} onConfirm={()=>{setError('');setCloseConfirmation(true)}}/>)}
+      {step===7&&closeConfirmation&&<CloseoutConfirmation doc={doc} date={confirmedDate} busy={busy} error={error} onConfirm={()=>void closeout()} onCancel={()=>setCloseConfirmation(false)}/>}
 
       {showForm && inspection && !complete && <ResidentSheet title={editCharge?'Edit repair charge':'Add repair charge'} context={profile.tenant.full_name+' · '+lease.propertyName+' '+lease.unitName} busy={busy} onClose={()=>setShowForm(false)} footer={<><button type="button" disabled={busy} className="ra-button" onClick={()=>setShowForm(false)}>Cancel</button><button disabled={busy} className="ra-button ra-primary" form="mo-charge-form" type="submit">{busy?'Saving…':'Save charge'}</button></>}>
         <form id="mo-charge-form" className="mo-charge-form" noValidate onSubmit={e=>void saveCharge(e)}>

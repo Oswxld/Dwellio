@@ -47,13 +47,21 @@ export type MoveOutSmsDelivery = {
   status: 'sending' | 'accepted' | 'failed' | 'unknown'
   attempt_count: number
   attempted_at: string
+  accepted_at?: string | null
+  environment?: 'sandbox' | 'production'
+  provider_message_id?: string | null
 }
+export type MoveOutClosure = {
+  id:string; lease_id:string; invoice_id:string; inspection_id:string; confirmed_move_out_date:string; closed_at:string
+}
+export type MoveOutSmsPreview={invoice_id:string;organization_id:string;message:string;recipient_mask:string|null;can_send:boolean}
 export type MoveOutWorkspace = {
   inspection: MoveOutInspection | null
   charges: MoveOutCharge[]
   settlement: MoveOutSettlement | null
   arrearSources: MoveOutArrearSource[]
   smsDelivery: MoveOutSmsDelivery | null
+  closure?: MoveOutClosure | null
   schemaReady: boolean
   error: string | null
 }
@@ -90,6 +98,7 @@ export async function fetchMoveOutWorkspace(leaseId: string): Promise<MoveOutWor
   let settlement: MoveOutSettlement | null = null
   let arrearSources: MoveOutArrearSource[] = []
   let smsDelivery: MoveOutSmsDelivery | null = null
+  let closure:MoveOutClosure|null=null
   const { data: snapshots, error: snapshotError } = await supabase
     .from('move_out_settlements')
     .select('id,invoice_id,lease_id,inspection_id,arrears_total,inspection_total,additional_total,deposit_held,deposit_applied,tenant_payable,deposit_refundable')
@@ -107,15 +116,18 @@ export async function fetchMoveOutWorkspace(leaseId: string): Promise<MoveOutWor
       tenant_payable: Number(item.tenant_payable),
       deposit_refundable: Number(item.deposit_refundable),
     } as MoveOutSettlement
-    const [sources, delivery] = await Promise.all([
+    const [sources, delivery, closed] = await Promise.all([
       supabase.from('move_out_settlement_arrears')
         .select('settlement_id,source_invoice_id,amount').eq('settlement_id', settlement.id),
       supabase.from('move_out_sms_deliveries')
-        .select('invoice_id,phone,status,attempt_count,attempted_at')
+        .select('invoice_id,phone,status,attempt_count,attempted_at,accepted_at,environment,provider_message_id')
         .eq('invoice_id', settlement.invoice_id).limit(1),
+      supabase.from('move_out_closures').select('id,lease_id,invoice_id,inspection_id,confirmed_move_out_date,closed_at').eq('lease_id',leaseId).eq('invoice_id',settlement.invoice_id).limit(1),
     ])
     if (sources.error) throw sources.error
     if (delivery.error) throw delivery.error
+    if(closed.error&&!isMissingTable(closed.error))throw closed.error
+    closure=((closed.data??[])[0]??null) as MoveOutClosure|null
     arrearSources = (sources.data ?? []).map(item => ({...item,amount:Number(item.amount)}))
     smsDelivery = ((delivery.data ?? [])[0] ?? null) as MoveOutSmsDelivery | null
   }
@@ -125,6 +137,7 @@ export async function fetchMoveOutWorkspace(leaseId: string): Promise<MoveOutWor
     settlement,
     arrearSources,
     smsDelivery,
+    closure,
     schemaReady: true,
     error: null,
   }
@@ -198,7 +211,7 @@ export async function finalizeMoveOut(
   leaseId: string,
   finalInvoiceId: string,
   moveOutDate: string,
-): Promise<{ status: string; unit_status: string }> {
+): Promise<{ status: string; unit_status: string; closure_id:string;lease_id:string;invoice_id:string }> {
   const { data, error } = await supabase.rpc('finalize_move_out', {
     p_lease_id: leaseId,
     p_invoice_id: finalInvoiceId,
@@ -207,7 +220,7 @@ export async function finalizeMoveOut(
     p_unit_vacated: true,
   })
   if (error) throw error
-  if (!data || data.status !== 'terminated' || data.unit_status !== 'vacant') {
+  if (!data || data.status !== 'terminated' || data.unit_status !== 'vacant' || data.lease_id!==leaseId || data.invoice_id!==finalInvoiceId || typeof data.closure_id!=='string'||!data.closure_id) {
     throw new Error('The move-out closeout did not return a verified termination result.')
   }
   return data
@@ -276,3 +289,15 @@ export async function sendMoveOutInvoiceSms(invoiceId: string): Promise<SendMove
   return { environment: batch.environment, ...result }
 }
 
+
+export async function fetchMoveOutSmsPreview(invoiceId:string,organizationId:string):Promise<MoveOutSmsPreview>{
+  const {data,error}=await supabase.rpc('preview_move_out_sms',{p_invoice_id:invoiceId})
+  if(error||!data||data.invoice_id!==invoiceId||data.organization_id!==organizationId||typeof data.message!=='string'||!/^[A-Za-z0-9 ./,:_-]{1,160}$/.test(data.message)||typeof data.can_send!=='boolean'||(data.can_send&&(typeof data.recipient_mask!=='string'||!/^\+254 [17]•• ••• \d{3}$/.test(data.recipient_mask))))throw new Error('SMS preview unavailable. Check verification and try again.')
+  return {invoice_id:invoiceId,organization_id:organizationId,message:data.message,recipient_mask:data.can_send?data.recipient_mask:null,can_send:data.can_send}
+}
+export async function fetchMoveOutSmsDelivery(invoiceId:string):Promise<MoveOutSmsDelivery|null>{
+  const {data,error}=await supabase.from('move_out_sms_deliveries').select('invoice_id,phone,status,attempt_count,attempted_at,accepted_at,environment,provider_message_id').eq('invoice_id',invoiceId).maybeSingle()
+  if(error)throw new Error('Could not check the recorded delivery receipt.')
+  if(data&&(data.invoice_id!==invoiceId||!['sending','accepted','failed','unknown'].includes(data.status)))throw new Error('Unexpected SMS delivery status.')
+  return data as MoveOutSmsDelivery|null
+}

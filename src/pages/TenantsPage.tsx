@@ -57,6 +57,7 @@ export default function TenantsPage({ organizationId }: Props) {
           ? <TenantProfileView
               key={scope}
               organizationId={organizationId}
+              organizationName={data.organizationName}
               profile={profile}
               onRefresh={() => setRevision(v => v+1)}
               onContactSaved={contact=>setData(prev=>prev?{...prev,profiles:prev.profiles.map(p=>p.tenant.id===tenantId?{...p,tenant:{...p.tenant,...contact}}:p)}:prev)}

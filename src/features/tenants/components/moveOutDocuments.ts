@@ -1,145 +1,95 @@
-import type { MoveOutCharge } from '../data/moveOutRepository'
+import { inspectionTimestamp } from './MoveOutInspectionViews'
+import { dateLabel, money } from './tenantUi'
 
 export type MoveOutDocument = {
-  invoiceNumber: string
-  final: boolean
-  arrearSources: Array<{ invoiceNumber: string; amount: number }>
-  tenantName: string
-  phone: string
-  property: string
-  unit: string
-  date: string
-  charges: MoveOutCharge[]
-  previousArrears: number | null
-  deposit: number
-  applied: number | null
-  refundable: number | null
-  payable: number | null
+  invoiceNumber:string; final:boolean; organizationName:string; tenantName:string;
+  property:string; building:string; unit:string; date:string; issuedAt:string|null;
+  previousArrears:number|null; inspectionTotal:number; additionalTotal:number; deposit:number|null;
+  applied:number|null; refundable:number|null; payable:number|null
 }
-
-const amount = (value:number|null) => value == null || !Number.isFinite(value)
-  ? 'Unavailable' : 'KSh '+value.toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2})
-
-// Browser-native, self-contained PDF writer (no third-party CDN).
-// The document is explicitly marked DRAFT until final invoice persistence
-// and settlement verification are implemented on the server.
-function pdfSafe(text:string) {
-  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g,'')
-    .replace(/[\u2010-\u2015]/g,'-').replace(/[\u2018\u2019]/g,"'")
-    .replace(/[\u201c\u201d]/g,'"').replace(/[^\x20-\x7e]/g,'?')
+export const documentTotal=(d:MoveOutDocument)=>d.previousArrears===null?null:(Math.round(d.previousArrears*100)+Math.round(d.inspectionTotal*100)+Math.round(d.additionalTotal*100))/100
+export const documentProperty=(d:MoveOutDocument)=>[d.property,d.building,d.unit].filter(Boolean).join(' · ')
+export const documentIssue=(d:MoveOutDocument)=>d.final?(inspectionTimestamp(d.issuedAt,true)??'Issue time unavailable'):dateLabel(d.date)
+export const documentTitle=(d:MoveOutDocument)=>d.final?'Final Move-Out Statement':'Draft Move-Out Worksheet'
+export const documentRows=(d:MoveOutDocument):{label:string;amount:number|null;sign:string}[]=>[
+  {label:'Prior arrears',amount:d.previousArrears,sign:'+'},
+  {label:'Inspection repairs & cleaning',amount:d.inspectionTotal,sign:'+'},
+  ...(d.additionalTotal>0?[{label:'Other final charges',amount:d.additionalTotal,sign:'+'}]:[]),
+  {label:d.final?'Total verified obligations':'Indicative obligations',amount:documentTotal(d),sign:'='},
+  {label:'Security deposit applied',amount:d.applied,sign:'−'},
+]
+const footer=(d:MoveOutDocument)=>d.final?'Official record issued via Dwellio. Refund disbursement is handled manually outside Dwellio.':'DRAFT WORKSHEET — Figures are indicative only and subject to verification when the final move-out invoice is processed.'
+function pdfSafe(text:string){
+  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/·/g,' / ').replace(/[^\x20-\x7e]/g,'?')
 }
-function encode(text:string) {return new TextEncoder().encode(text)}
-function escapePdf(text:string) {
-  return pdfSafe(text).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)')
-}
-function wrap(text:string,max=90) {
-  const words = pdfSafe(text).split(/\s+/)
-  const lines:string[]=[]
-  let line=''
-  for(const word of words) {
-    if ((line+' '+word).trim().length>max && line) {lines.push(line);line=''}
+const pdfEscape=(text:string)=>pdfSafe(text).replace(/\\/g,'\\\\').replace(/\(/g,'\\(').replace(/\)/g,'\\)')
+const encode=(text:string)=>new TextEncoder().encode(text)
+function wrap(text:string,limit:number){
+  const lines:string[]=[];let line=''
+  for(let word of pdfSafe(text).split(/\s+/)){
+    if(line&&(line+' '+word).length>limit){lines.push(line);line=''}
+    while(word.length>limit){lines.push(word.slice(0,limit));word=word.slice(limit)}
     line=(line+' '+word).trim()
-    while(line.length>max){lines.push(line.slice(0,max));line=line.slice(max)}
   }
   if(line)lines.push(line)
   return lines.length?lines:['']
 }
-function createPdf(doc:MoveOutDocument):Blob {
-  const entries:string[]=[
-    'DWELLIO - MOVE-OUT SETTLEMENT',
-    doc.final ? 'OFFICIAL FINAL MOVE-OUT STATEMENT' : 'DRAFT - NOT AN ISSUED FINANCIAL INVOICE',
-    '',
-    'Property: '+doc.property,
-    'Unit: '+doc.unit,
-    'Tenant: '+doc.tenantName,
-    'Phone: '+doc.phone,
-    'Inspection date: '+doc.date,
-    'Invoice number: '+doc.invoiceNumber,
-    '',
-    'ITEMIZED INSPECTION CHARGES',
-    ...doc.charges.flatMap((c,i)=>[
-      `${i+1}. ${c.title}       ${amount(c.amount)}`,
-      ...(c.description?['   '+c.description]:[]),
-    ]),
-    '',
-    'ORIGINAL UNPAID INVOICES',
-    ...doc.arrearSources.map(src => src.invoiceNumber + ': '+ amount(src.amount)),
-    '',
-    doc.final ? 'FINAL FINANCIAL SETTLEMENT' : 'FINANCIAL PREVIEW (NOT RECONCILED)',
-    'Inspection charges: '+amount(doc.charges.reduce((s,c)=>s+c.amount,0)),
-    'Historical account balance: '+amount(doc.previousArrears),
-    'Agreed security deposit: '+amount(doc.deposit),
-    'Deposit applied: '+amount(doc.applied),
-    'Tenant amount payable: '+amount(doc.payable),
-    'Deposit refundable: '+amount(doc.refundable),
-    '',
-    'The landlord handles refunds outside Dwellio. No B2C transfer was made.',
-    ...(doc.final ? [
-      'The statement is finalized; refund transfer is NOT automatic.',
-      'Any tenant payable remains due until properly receipted.',
-    ] : [
-      'This draft does not constitute a finalized invoice or payment receipt.',
-      'Final amounts require verified invoice-line sources, payments and deposits.',
-    ]),
+export function createMoveOutPdf(d:MoveOutDocument):Blob{
+  const ops:string[]=[]
+  const text=(value:string,x:number,y:number,size=11,bold=false,colour='0.07 0.18 0.16')=>ops.push(`BT /${bold?'F2':'F1'} ${size} Tf ${colour} rg 1 0 0 1 ${x} ${y} Tm (${pdfEscape(value)}) Tj ET`)
+  const line=(y:number,heavy=false)=>ops.push(`0.38 0.47 0.43 RG ${heavy?1.6:0.6} w 38 ${y} m 557 ${y} l S`)
+  const rect=(x:number,y:number,w:number,h:number,heavy=false)=>ops.push(`0.38 0.47 0.43 RG ${heavy?1.7:0.7} w ${x} ${y} ${w} ${h} re S`)
+  if(!d.final)ops.push('BT /F2 92 Tf 0.91 0.92 0.89 rg 0.86 0.5 -0.5 0.86 140 315 Tm (DRAFT) Tj ET')
+  let y=797
+  for(const s of wrap(d.organizationName+' / Dwellio',65).slice(0,3)){text(s,38,y,12,true);y-=15}
+  text(documentTitle(d),38,y-14,26,true);y-=39
+  text('Statement reference: '+(d.final?d.invoiceNumber:'Unassigned (Draft)'),38,y,10,true);y-=17
+  text((d.final?'Official verified record | Issued ':'DRAFT | Previewed ')+documentIssue(d),38,y,10);line(y-13,true);y-=38
+  const columns=[{x:38,label:'Resident',value:d.tenantName},{x:215,label:'Property & Unit',value:documentProperty(d)},{x:410,label:d.final?'Deposit held':'Agreed deposit',value:money(d.deposit)}]
+  const n=Math.max(...columns.map(c=>wrap(c.value,c.x===215?27:24).length))
+  const maxRows=Math.min(n,6)
+  columns.forEach(c=>{text(c.label,c.x,y,9);const ls=wrap(c.value,c.x===215?27:24);ls.slice(0,maxRows).forEach((v,i)=>text(i===maxRows-1&&ls.length>maxRows?v.slice(0,-3)+'...':v,c.x,y-19-13*i,10,true))})
+  y-=32+13*maxRows;line(y);y-=27
+  text(d.final?'Settlement Breakdown':'Indicative Settlement Breakdown',38,y,14,true);line(y-12);y-=34
+  for(const r of documentRows(d)){
+    text(r.sign+' '+r.label,38,y,11,r.sign==='=')
+    const v=(r.sign==='+'||r.sign==='−'?r.sign+' ':'')+money(r.amount)
+    text(v,Math.max(365,557-v.length*6.5),y,11,true)
+    line(y-12);y-=35
+  }
+  y-=4;const boxY=y-67
+  rect(38,boxY,251,76);rect(306,boxY,251,76,true)
+  text(d.final?'Payable by resident':'Indicative payable',51,y-9,11,true)
+  text(d.final?'Refundable to resident':'Indicative refundable',319,y-9,11,true)
+  text(money(d.payable),51,y-38,22,true);text(money(d.refundable),319,y-38,22,true)
+  y=boxY-22;line(y);wrap(footer(d),95).forEach((s,i)=>text(s,38,y-17-i*12,9))
+  text('Page 1 of 1',480,35,9)
+  const stream=ops.join('\n')+'\n'
+  const objects=[
+    '<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>',
+    `<< /Length ${encode(stream).length} >>\nstream\n${stream}endstream`,
   ]
-  const lines=entries.flatMap(row=>wrap(row,88))
-  const pages:string[][]=[]
-  for(let i=0;i<lines.length;i+=42)pages.push(lines.slice(i,i+42))
-  const objects:string[]=[]
-  const add=(body:string)=>{objects.push(body);return objects.length}
-  const catalogId=add('')
-  const pagesId=add('')
-  const fontId=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
-  const kids:number[]=[]
-  for(let pageIndex=0;pageIndex<pages.length;pageIndex++){
-    const commands:string[]=['BT','/F1 10 Tf','14 TL','50 790 Td']
-    pages[pageIndex].forEach((line,index)=>{
-      if(index>0)commands.push('T*')
-      commands.push(`(${escapePdf(line)}) Tj`)
-    })
-    commands.push('ET')
-    const stream=commands.join('\n')+'\n'
-    const streamId=add(`<< /Length ${encode(stream).length} >>\nstream\n${stream}endstream`)
-    const pageId=add(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${fontId} 0 R >> >> /Contents ${streamId} 0 R >>`)
-    kids.push(pageId)
-  }
-  objects[catalogId-1]=`<< /Type /Catalog /Pages ${pagesId} 0 R >>`
-  objects[pagesId-1]=`<< /Type /Pages /Kids [${kids.map(x=>x+' 0 R').join(' ')}] /Count ${kids.length} >>`
-  const parts:string[]=['%PDF-1.4\n']
-  const offsets:number[]=[0]
-  let bytePosition=encode(parts[0]).length
-  objects.forEach((body,i)=>{
-    offsets.push(bytePosition)
-    const part=`${i+1} 0 obj\n${body}\nendobj\n`
-    parts.push(part)
-    bytePosition+=encode(part).length
-  })
-  const xrefPos=bytePosition
-  parts.push(`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`)
-  for(const offset of offsets.slice(1))parts.push(String(offset).padStart(10,'0')+' 00000 n \n')
-  parts.push(`trailer\n<< /Size ${objects.length+1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefPos}\n%%EOF`)
-  return new Blob([encode(parts.join(''))],{type:'application/pdf'})
+  let pdf='%PDF-1.4\n';const offsets=[0];objects.forEach((o,i)=>{offsets.push(encode(pdf).length);pdf+=`${i+1} 0 obj\n${o}\nendobj\n`})
+  const xref=encode(pdf).length
+  pdf+=`xref\n0 ${objects.length+1}\n0000000000 65535 f \n`+offsets.slice(1).map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+`trailer\n<< /Size ${objects.length+1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`
+  return new Blob([encode(pdf)],{type:'application/pdf'})
 }
-
-export function downloadMoveOutDraftPdf(doc:MoveOutDocument) {
-  const url=URL.createObjectURL(createPdf(doc))
-  const link=document.createElement('a')
-  link.href=url
-  link.download = doc.final
-    ? `Dwellio_Final_Settlement_${doc.invoiceNumber.replace(/[^a-z0-9_-]+/gi,'_')}.pdf`
-    : `Dwellio_Move_Out_Draft_${doc.tenantName.trim().replace(/[^a-z0-9]+/gi,'_')}.pdf`
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  window.setTimeout(()=>URL.revokeObjectURL(url),30000)
+export function downloadMoveOutDraftPdf(doc:MoveOutDocument){
+  const url=URL.createObjectURL(createMoveOutPdf(doc));const link=document.createElement('a');link.href=url
+  link.download=doc.final?'Dwellio_Final_Settlement_'+doc.invoiceNumber.replace(/[^a-z0-9_-]+/gi,'_')+'.pdf':'Dwellio_Move_Out_Draft.pdf'
+  document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30000)
 }
-
-export function printMoveOutDraft(doc:MoveOutDocument) {
-  const url=URL.createObjectURL(createPdf(doc))
-  const opened=window.open(url,'_blank','noopener,noreferrer')
-  if(!opened) {
-    URL.revokeObjectURL(url)
-    throw new Error('Allow pop-ups to open the PDF for printing.')
-  }
-  window.setTimeout(()=>URL.revokeObjectURL(url),60000)
+const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]??c))
+export function moveOutPrintHtml(d:MoveOutDocument){
+  const e=escapeHtml
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${e(documentTitle(d))}</title><style>@page{size:A4;margin:16mm}*{box-sizing:border-box}body{font:14px Arial,sans-serif;color:#122e29;margin:0;background:white}main{position:relative;max-width:794px;margin:auto}h1{font-size:30px;margin:12px 0 8px}header{border-bottom:2px solid #122e29;padding-bottom:18px}.identity,.outcomes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:20px 0;border-bottom:1px solid #a1ada6}.identity strong{display:block;margin-top:8px;overflow-wrap:anywhere}h2{font-size:16px;margin-top:24px}.row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #a1ada6;padding:15px 0}.row strong{white-space:nowrap}.outcomes{grid-template-columns:1fr 1fr;border:0}.outcomes div{border:1px solid #a1ada6;padding:16px;break-inside:avoid}.outcomes div:last-child{border:2px solid #122e29}.outcomes strong{display:block;font-size:24px;margin-top:8px}footer{border-top:1px solid #a1ada6;padding-top:16px;font-size:12px}.watermark{position:absolute;top:40%;left:20%;font-size:92px;transform:rotate(-30deg);color:#e8eae6;z-index:-1;font-weight:bold}header,.identity,.row,.outcomes{break-inside:avoid}</style></head><body><main>${d.final?'':'<div class="watermark">DRAFT</div>'}<header><strong>${e(d.organizationName)} · Dwellio</strong><h1>${e(documentTitle(d))}</h1><p>Statement reference: ${e(d.final?d.invoiceNumber:'Unassigned (Draft)')}</p><strong>${d.final?'Official Verified Record':'DRAFT — NOT AN OFFICIAL INVOICE'}</strong><p>${e(documentIssue(d))}</p></header><div class="identity"><div>Resident<strong>${e(d.tenantName)}</strong></div><div>Property &amp; Unit<strong>${e(documentProperty(d))}</strong></div><div>${d.final?'Deposit Held':'Agreed Deposit'}<strong>${e(money(d.deposit))}</strong></div></div><h2>${d.final?'Settlement Breakdown':'Indicative Settlement Breakdown'}</h2>${documentRows(d).map(r=>`<div class="row"><span>${r.sign} ${e(r.label)}</span><strong>${r.sign==='='?'':r.sign+' '}${e(money(r.amount))}</strong></div>`).join('')}<div class="outcomes"><div>${d.final?'Payable by resident':'Indicative payable'}<strong>${e(money(d.payable))}</strong></div><div>${d.final?'Refundable to resident':'Indicative refundable'}<strong>${e(money(d.refundable))}</strong></div></div><footer>${e(footer(d))}</footer></main></body></html>`
+}
+export function printMoveOutDraft(doc:MoveOutDocument){
+  const opened=window.open('','_blank')
+  if(!opened)throw new Error('Allow pop-ups to open the print-ready statement.')
+  opened.opener=null
+  opened.document.open();opened.document.write(moveOutPrintHtml(doc));opened.document.close()
+  opened.focus();opened.print()
 }

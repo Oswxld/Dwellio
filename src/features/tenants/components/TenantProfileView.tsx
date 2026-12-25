@@ -18,12 +18,13 @@ import {
 
 type Props = {
   organizationId: string
+  organizationName?:string
   profile: TenantProfile
   onRefresh: () => void
   onContactSaved?: (contact:Pick<TenantRecord,'full_name'|'email'|'phone'>) => void
 }
 
-export default function TenantProfileView({ organizationId, profile, onRefresh, onContactSaved }: Props) {
+export default function TenantProfileView({ organizationId, organizationName, profile, onRefresh, onContactSaved }: Props) {
   const [searchParams,setSearchParams] = useSearchParams()
   const fromUrl = searchParams.get('view')
   const tab:Tab = residentTabs.some(t => t.id === fromUrl) ? fromUrl as Tab : 'overview'
@@ -121,7 +122,7 @@ export default function TenantProfileView({ organizationId, profile, onRefresh, 
         </section>
       )}
 
-      {tab === 'moveout' && (inspectionLease ? <MoveOutSuite key={inspectionLease.id} organizationId={organizationId} profile={profile} lease={inspectionLease} onRefresh={onRefresh}/> :
+      {tab === 'moveout' && (inspectionLease ? <MoveOutSuite key={inspectionLease.id} organizationId={organizationId} organizationName={organizationName} profile={profile} lease={inspectionLease} onRefresh={onRefresh}/> :
         <section className="mo-card mo-empty"><Link className="mo-link" to="/tenants"><Icon name="arrow_back"/> Back to tenants</Link><span className="mo-empty-icon"><Icon name="person_off"/></span><h2>Inspection setup cannot start</h2><p>There is no active or eligible tenancy linked to this handover request. Inspections require a tenancy record so charges and settlement stay tied to the correct resident and unit.</p><p>Choose a resident with an active tenancy or assign an eligible unit first.</p><div className="mo-missing-actions"><Link className="ra-button ra-primary" to="/tenants"><Icon name="group"/> Select a tenant</Link><Link className="ra-button" to="/properties">View properties</Link></div></section>)}
 
       {tab === 'history' && <ResidentHistory profile={profile}/>}

@@ -29,14 +29,14 @@ export function parseRepairAmount(input: string): number | null {
   const amount = Number(value.replaceAll(',',''))
   return Number.isFinite(amount) && amount > 0 && Number.isSafeInteger(Math.round(amount*100)) ? amount : null
 }
-export function InspectionProgress({step, started, complete, processed, busy, onStep}:{
-  step:number;started:boolean;complete:boolean;processed:boolean;busy:boolean;onStep:(step:number)=>void
+export function InspectionProgress({step, started, complete, processed, smsDone=false, closed=false, busy, onStep}:{
+  step:number;started:boolean;complete:boolean;processed:boolean;smsDone?:boolean;closed?:boolean;busy:boolean;onStep:(step:number)=>void
 }) {
   return <nav className="mo-progress" aria-label="Handover progress">
     <div className="mo-progress-caption"><strong>Step {step} of 7 · {inspectionStages[step-1]}</strong>{step<7&&<span>Next: {inspectionStages[step]}</span>}</div>
     <ol>{inspectionStages.map((label,i)=>{
-      const n=i+1, done=(n===1&&started)||(n===2&&complete)||(n===3&&processed)||(n===4&&processed)
-      const enabled=n===1||(n===2&&started)||(n===3&&complete)||(n===4&&started)||(n>=5&&processed)
+      const n=i+1, done=(n===1&&started)||(n===2&&complete)||(n===3&&processed)||(n===4&&processed)||(n===5&&processed&&step>5)||(n===6&&smsDone)||(n===7&&closed)
+      const enabled=n===1||(n===2&&started)||(n===3&&complete)||(n===4&&started)||(n===5&&started)||(n===6&&processed)||(n===7&&started)
       return <li key={label}><button type="button" aria-label={label} aria-current={n===step?'step':undefined} className={n===step?'current':done?'done':''} disabled={!enabled||busy} onClick={()=>onStep(n)}><span className="mo-stage-number">{done&&n!==step?<Icon name="check"/>:n}</span><span className="mo-stage-label">{label}</span></button></li>
     })}</ol>
   </nav>
