@@ -30,3 +30,47 @@
  .mo-setup .mo-section-head{flex-wrap:wrap}
  .mo-saved-time{text-align:left}
 }
+
+/* Inspection sheets share the native resident dialog and its focus handling. */
+.mo-small,.mo-mobile-handover{display:none}
+.mo-missing-reasons{background:#eef2ec;border-radius:16px;text-align:left;padding:16px}
+.mo-missing-reasons ul{margin:6px 0 0;padding-left:18px;list-style:disc}
+.mo-charge-form .mo-currency-input input{padding-left:48px}
+.mo-charge-form label:has([aria-invalid=true]),.mo-charge-form label:has([aria-invalid=true]) .mo-currency-input>span{color:#ac3437}
+.mo-charge-form input[aria-invalid=true]{border:2px solid #ac3437;background:#fcecee66;outline-color:#ac3437}
+.mo-charge-form .ra-invalid{display:flex;gap:4px;align-items:center;font-size:12px}
+.mo-charge-form .ra-invalid .material-symbols-outlined{font-size:16px}
+.ra-sheet:has(.mo-charge-form,.mo-removal-total) .ra-footer{flex-direction:row}
+.ra-sheet:has(.mo-charge-form,.mo-removal-total) .ra-footer .ra-button{flex:1;min-height:48px}
+@media(min-width:601px){
+  .ra-sheet:has(.mo-removal-total){inset:0;margin:auto;height:fit-content;max-height:92dvh;border:1px solid #c8d3cc;border-radius:24px}
+}
+@media(max-width:600px){
+  .mo-workspace .mo-wide,.mo-charge-workspace :is(.mo-topline,.mo-tenancy,.mo-progress-caption,.mo-lock-hint),
+  .mo-resuming :is(.mo-setup-aside,.mo-setup-fields>div,.mo-saved-time,.mo-section-head p){display:none}
+  .mo-workspace .mo-small{display:inline}
+  .mo-resuming .mo-section-head>.mo-small,.mo-ledger .mo-section-head>.mo-small{font-size:12px;color:#506660;white-space:nowrap}
+  .mo-charge-workspace{min-height:calc(100dvh - 88px);box-sizing:border-box}
+  .mo-mobile-handover{display:block;padding:16px 16px 0;border-bottom:0;border-radius:24px 24px 0 0}
+  .mo-mobile-handover>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .mo-mobile-handover h2{font:750 24px/30px Manrope,system-ui;margin:0;overflow-wrap:anywhere}
+  .mo-mobile-handover p{color:#506660}
+  .mo-charge-workspace .mo-progress{margin-top:-12px;padding:0 16px;border-top:0;border-radius:0 0 24px 24px}
+  .mo-charge-workspace:has(.mo-ledger-locked) .mo-progress li:nth-child(3) .mo-stage-number{background:#105b4b}
+  .mo-charge-workspace .mo-ledger-empty{margin-block:auto;flex:none;min-height:0;padding:24px}
+  .mo-ledger-empty .mo-empty{padding:0;gap:12px}
+  .mo-ledger-empty .mo-empty .ra-button{min-height:48px;background:#f5f6f1}
+  .mo-ledger:not(.mo-ledger-empty){background:transparent;box-shadow:none;border:0;padding:0}
+  .mo-charge-list{background:#fcfdf9;border-radius:24px}
+  .mo-charge-list li{padding:16px}
+  .mo-charge-list .mo-charge-money{font-size:16px;white-space:normal;overflow-wrap:anywhere;max-width:42vw;text-align:right}
+  .mo-charge-workspace .mo-ledger-footer>div{flex:1 1 auto;min-width:min-content}
+  .mo-charge-workspace .mo-ledger-footer strong{font-size:clamp(18px,5.4vw,24px);line-height:30px;white-space:normal;overflow-wrap:anywhere}
+  .mo-charge-workspace .mo-ledger-footer .ra-button{font-size:14px;flex:1 0 auto}
+  .ra-sheet:has(.mo-charge-form) .ra-header{padding:6px 16px}
+  .ra-sheet:has(.mo-charge-form) .ra-header>div{display:flex;flex-direction:column-reverse}
+  .ra-sheet:has(.mo-charge-form) .ra-header h1{font:700 16px/24px Manrope,system-ui;margin:0}
+  .ra-sheet:has(.mo-charge-form) .ra-close{background:none;border:0;box-shadow:none}
+  .ra-sheet:has(.mo-charge-form) .ra-content{padding:16px}
+  .mo-charge-form label{font-size:12px}
+}
