@@ -20,6 +20,13 @@ try{
  const ready={status:'ready',figures,verified_at:'2026-12-25T00:00:00Z'}
  const process=(overrides={})=>render(ProcessInvoiceView,{verification:ready,loading:false,error:'',interrupted:false,complete:true,completedAt:'2026-12-24T10:00:00Z',charges,busy:false,ack:true,onAck:noop,onBack:noop,onCharges:noop,onRetry:noop,onProcess:noop,onLocked:noop,...overrides})
  html=process();assert.match(html,/All checks passed/);assert.match(html,/Held deposit verified/);assert.doesNotMatch(html,/<button[^>]*disabled=""[^>]*><span[^>]*>verified/)
+ html=process({charges:[charges[0]]})
+ assert.match(html,/Inspection totals changed/)
+ assert.doesNotMatch(html,/All checks passed/)
+ assert.match(html,/disabled=""[^>]*><span[^>]*>verified/)
+ html=process({verification:null,interrupted:true,error:'Ledger unavailable'})
+ assert.match(html,/Ledger unavailable/)
+ assert.doesNotMatch(html,/Process final move-out invoice/)
  html=process({verification:{status:'blocked',issues:['Deposit unavailable']},complete:false});assert.match(html,/Go to charges/);assert.match(html,/Retry verification/);assert.match(html,/disabled=""[^>]*><span[^>]*>verified/)
  html=process({verification:null,interrupted:true});assert.match(html,/Processing interrupted/);assert.match(html,/Check existing record &amp; retry/)
  html=process({verification:{status:'processed',invoice_id:'i',invoice_number:'FMO-01',issued_at:'2026-12-24T10:00:00Z'}});assert.match(html,/Final invoice already processed/);assert.match(html,/FMO-01/)

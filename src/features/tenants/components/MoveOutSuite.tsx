@@ -176,7 +176,7 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
     finally{setBusy(false)}
   }
   async function processInvoice() {
-    if (!inspection || !verifyScope || !complete || !ack || busy || settlement || interrupted || issueLock.current || verifyLoading || verifyError || verification?.status!=='ready') return
+    if (!inspection || !verifyScope || !complete || !ack || busy || settlement || interrupted || issueLock.current || verifyLoading || verifyError || verification?.status!=='ready' || verification.figures.inspection_total!==subtotal) return
     issueLock.current=true
     setBusy(true);setError('');setAck(false)
     let attempted=false
@@ -304,18 +304,27 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
     } catch(e){setError(e instanceof Error?e.message:'Unable to save inspection details.')}
     finally{setBusy(false)}
   }
+  const issued = !!settlement || step===4 && verification?.status==='processed'
+  const reviewingStatement = financialReady && (step===3 || (step===4 && showLocked))
+  const stageLabel = reviewingStatement?'Locked':issued?'Issued':step===3?'Indicative':'Draft review'
   return (
-    <div className={'mo-workspace'+(step===2?' mo-charge-workspace':step>=5?' mo-completion-workspace':step===1&&inspection&&!complete?' mo-resuming':'')}>
+    <div className={'mo-workspace'+(step===2?' mo-charge-workspace':step>=5?' mo-completion-workspace':step===3||step===4?' mo-finance-workspace':step===1&&inspection&&!complete?' mo-resuming':'')}>
       <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):step===4?setStep(3):step===3?setStep(2):step>=5?setStep((step-1) as Step):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':step===4?'Back to settlement':step===3?'Back to charges':step===5?'Back to statement':step===6?'Back to documents':step===7?'Back to SMS':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} ${charges.length===1?'charge':'charges'} drafted`:'Handover workspace'}</span></div>
       <section className="mo-card mo-tenancy">
         <div className="mo-identity"><div className="mo-avatar">{initials(profile.tenant.full_name)}</div><div><h2>{profile.tenant.full_name}</h2><p>{lease.propertyName} · {lease.buildingName} · Unit {lease.unitName}</p><div className="mo-identity-status"><Status status={lease.status}/>{complete&&<span className="mo-badge mo-ok"><Icon name="lock"/> Completed</span>}{!lease.notice_date&&!complete&&<span>No formal move-out notice yet</span>}</div></div></div>
-        <div className="mo-tenancy-metrics"><div><p>Agreed deposit</p><strong>{money(agreedDeposit)}</strong></div><div><p>{step===1?'Inspection status':complete?'Final repair charges':'Proposed subtotal'}</p>{step===1?<span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'check_circle':inspection?'pending':'radio_button_unchecked'}/>{statusLabel}</span>:<strong>{money(subtotal)}</strong>}</div></div>
+        <div className="mo-tenancy-metrics"><div><p>Agreed deposit</p><strong>{money(agreedDeposit)}</strong></div><div><p>{step===3||step===4?'Worksheet status':step===1?'Inspection status':complete?'Final repair charges':'Proposed subtotal'}</p>{step===3||step===4?<span className={'mo-badge '+(issued?'mo-ok':'mo-pending')}>{stageLabel}</span>:step===1?<span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'check_circle':inspection?'pending':'radio_button_unchecked'}/>{statusLabel}</span>:<strong>{money(subtotal)}</strong>}</div></div>
       </section>
       {step===2 && <section className="mo-card mo-mobile-handover">
         <div><h2>{profile.tenant.full_name}</h2>
           <span className={'mo-badge '+(complete?'mo-ok':'mo-pending')}><Icon name={complete?'lock':'pending'}/>{complete?'Completed':'Step 2/7'}</span>
         </div>
         <p>{lease.propertyName} · {lease.unitName} · Deposit {money(agreedDeposit,true)}</p>
+      </section>}
+      {(step===3||step===4)&&<section className="mo-card mo-mobile-handover">
+        <div><h2>{profile.tenant.full_name}</h2>
+          <span className={'mo-badge '+(issued?'mo-ok':'mo-pending')}><Icon name={issued?'lock':step===3?'schedule':'edit_note'}/>{stageLabel}</span>
+        </div>
+        <p>{lease.propertyName} · {lease.unitName}{step===3&&!issued?' · Deposit '+money(agreedDeposit,true):''}</p>
       </section>}
       <InspectionProgress step={step} started={!!inspection} complete={complete} processed={financialReady} smsDone={recordedDelivery?.status==='accepted'} closed={!!closure} busy={busy} onStep={n=>{
         if(step===1 && n===2 && inspection && !complete) {
@@ -340,15 +349,15 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
       {step===2 && inspection && <ChargeLedger charges={charges} inspection={inspection} busy={busy} onAdd={openNewCharge} onEdit={openEditCharge} onRemove={c=>{if(!complete&&!busy){setChargeError('');setRemoveCharge(c)}}} onComplete={()=>{if(!complete&&!busy){setChargeError('');setCompleteConfirmation(true)}}} onReview={()=>setStep(3)}/>}
 
       {step===3 && (financialReady&&settlement&&finalInvoice
-        ? <LockedStatement number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} figures={settlement} charges={charges} onBack={()=>setStep(2)} onContinue={()=>setStep(5)}/>
-        : settlement ? <section className="mo-card mo-set-card"><h3>Recorded settlement</h3><p>The linked statement needs to be reloaded.</p><button className="ra-button ra-primary" onClick={()=>setStep(4)}>View recorded settlement</button></section> : <SettlementWorksheet figures={draft} charges={charges} busy={busy} onContinue={()=>setStep(4)}/>)}
+        ? <LockedStatement number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} figures={settlement} charges={charges} backLabel="Back to charges" onBack={()=>setStep(2)} onContinue={()=>setStep(5)}/>
+        : settlement ? <section className="mo-card mo-set-card"><h3>Recorded settlement</h3><p>The linked statement needs to be reloaded.</p><button className="ra-button ra-primary" onClick={()=>setStep(4)}>View recorded settlement</button></section> : <SettlementWorksheet onBack={()=>setStep(2)} figures={draft} charges={charges} busy={busy} onContinue={()=>setStep(4)}/>)}
       {step===4 && (financialReady&&settlement&&finalInvoice
         ? showLocked
           ? <LockedStatement number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} figures={settlement} charges={charges} onBack={()=>setStep(3)} onContinue={()=>setStep(5)}/>
           : <AlreadyProcessed number={finalInvoice.invoice_number} issuedAt={finalInvoice.issued_at??null} onBack={()=>setStep(3)} onView={viewLocked}/>
         : settlement
           ? <section className="mo-card mo-set-card" role="alert"><h3>Recorded settlement unavailable</h3><p>The settlement exists but its linked statement could not be verified. Processing is blocked to protect the ledger.</p><button className="ra-button ra-primary" onClick={viewLocked}><Icon name="refresh"/> Reload locked statement</button></section>
-          : <ProcessInvoiceView verification={verification} loading={verifyLoading} error={verifyError} interrupted={interrupted} complete={complete} completedAt={inspection?.completed_at??null} charges={charges} busy={busy} ack={ack} onAck={setAck} onBack={()=>setStep(3)} onCharges={()=>setStep(2)} onRetry={retryVerification} onProcess={()=>void processInvoice()} onLocked={viewLocked}/>)}
+          : <ProcessInvoiceView verification={verification} loading={verifyLoading} error={verifyError} interrupted={interrupted} complete={complete} completedAt={inspection?.completed_at??null} charges={charges} busy={busy} ack={ack} onAck={setAck} onBack={()=>setStep(3)} onCharges={()=>{setStep(2);refresh()}} onRetry={retryVerification} onProcess={()=>void processInvoice()} onLocked={viewLocked}/>)}
 
       {step===5 && (settlement&&!financialReady
         ? <section className="mo-card mo-completion-card" role="alert"><h2>Recorded statement unavailable</h2><p>The linked invoice could not be verified. The official document remains blocked.</p><button className="ra-button ra-primary" onClick={()=>{refresh();onRefresh()}}><Icon name="refresh"/> Reload statement</button></section>
