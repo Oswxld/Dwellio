@@ -17,6 +17,14 @@ try{
  let html=docRender(doc)
  assert.match(html,/Verified &amp; Locked/);assert.match(html,/16:15 EAT/);assert.match(html,/KSh 5,000.00/);assert.match(html,/KSh 0.00/)
  html=docRender({...doc,final:false});assert.match(html,/DRAFT/);assert.match(html,/disabled=""[^>]*>Continue to SMS/)
+ const printed=moveOutPrintHtml(doc)
+ assert.match(printed,/size:A4/)
+ assert.match(printed,/Official Verified Record/)
+ assert.match(printed,/KSh 5,000.00/)
+ assert.match(printed,/KSh 7,000.00/)
+ const draftPrint=moveOutPrintHtml({...doc,final:false})
+ assert.match(draftPrint,/class="watermark">DRAFT/)
+ assert.doesNotMatch(draftPrint,/Official Verified Record|FMO-2026-12-004/)
  assert.match(moveOutPrintHtml({...doc,tenantName:'<script>bad</script>'}),/&lt;script&gt;bad/)
  const pdf=await createMoveOutPdf(doc).arrayBuffer()
  assert.match(Buffer.from(pdf).toString(),/%PDF-1.4/);assert.match(Buffer.from(pdf).toString(),/KSh 5,000.00/);assert.match(Buffer.from(await createMoveOutPdf({...doc,final:false}).arrayBuffer()).toString(),/\(DRAFT\)/)
@@ -31,6 +39,7 @@ try{
  for(const state of ['ready','loading','sending','accepted','failed','unknown','blocked']){
    html=render(SmsDeliveryView,{state,preview,delivery:state==='ready'?null:row,reference:doc.invoiceNumber,tenantName:doc.tenantName,phone:row.phone,error:'',busy:false,onSend:noop,onRetry:noop,onCheck:noop,onContinue:noop})
    assert.doesNotMatch(html,/\+254712345418/)
+   if(state==='sending')assert.doesNotMatch(html,/Continue to closeout|Retry SMS/)
    if(state==='unknown'){assert.match(html,/Check delivery receipt/);assert.doesNotMatch(html,/Retry SMS/)}
    if(state==='accepted')assert.match(html,/does not confirm handset delivery/)
  }
@@ -40,6 +49,8 @@ try{
  const close=(p={})=>render(CloseoutView,{doc,leaseStatus:'active',unit:'B04',startDate:'2026-01-01',date:'2026-12-24',keys:true,vacated:true,busy:false,complete:true,onDate:noop,onKeys:noop,onVacated:noop,onProcess:noop,onStatement:noop,onConfirm:noop,...p})
  assert.doesNotMatch(close(),/ra-danger-solid" disabled/)
  assert.match(close({doc:{...doc,final:false}}),/ra-danger-solid" disabled/)
+ assert.match(close({date:'2026-02-30'}),/ra-danger-solid" disabled/)
+ assert.match(close({vacated:false}),/ra-danger-solid" disabled/)
  assert.match(close({keys:false}),/ra-danger-solid" disabled/)
  console.log('Phase 16S UI: documents, draft guards, valid PDF, masked SMS states, no ambiguous resend, and physical handover checks passed.')
 }finally{await server.close()}

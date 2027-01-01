@@ -225,6 +225,11 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
     smsLock.current=true;setBusy(true);setSmsError('')
     try {
       const row=await fetchMoveOutSmsDelivery(finalInvoiceId)
+      // A missing receipt cannot clear a previously recorded send.
+      if(!row && recordedDelivery && recordedDelivery.status!=='failed'){
+        setSmsError('The receipt is unavailable. Resending remains locked.')
+        return
+      }
       setSmsRow(row)
       if(row?.status==='accepted'||(row?.status==='failed'&&(uncertainFloor===null||row.attempt_count>uncertainFloor)))setUncertainFloor(null)
       else if(uncertainFloor!==null)setSmsError('No definitive result for the latest attempt is recorded yet. Resending remains locked.')
@@ -258,8 +263,11 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
       else setSmsError(e instanceof Error?e.message:'Could not verify the SMS preview.')
     }finally{smsLock.current=false;setSmsPending(false);setBusy(false)}
   }
+  useEffect(()=>{
+    if(step!==7)setCloseConfirmation(false)
+  },[step])
   async function closeout() {
-    if(!financialReady||!finalInvoice||!complete||!canStart||closure||!keysReturned||!vacated||!validCloseoutDate(confirmedDate,lease.start_date)||busy||closeLock.current)return
+    if(!closeConfirmation||step!==7||!financialReady||!finalInvoice||!complete||!canStart||closure||!keysReturned||!vacated||!validCloseoutDate(confirmedDate,lease.start_date)||busy||closeLock.current)return
     closeLock.current=true;setBusy(true);setError('')
     try {
       await finalizeMoveOut(lease.id,finalInvoice.id,confirmedDate)
@@ -309,6 +317,10 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
   const stageLabel = reviewingStatement?'Locked':issued?'Issued':step===3?'Indicative':'Draft review'
   return (
     <div className={'mo-workspace'+(step===2?' mo-charge-workspace':step>=5?' mo-completion-workspace':step===3||step===4?' mo-finance-workspace':step===1&&inspection&&!complete?' mo-resuming':'')}>
+      {step>=5&&<div className="mo-completion-nav">
+        {step===7?<><span>Stage 7 of 7 · Closeout</span>{!closure&&<button className="ra-button" disabled={busy} onClick={()=>setStep(5)}><Icon name="description"/> View statement</button>}</>:
+          <><button className="mo-link" disabled={busy} onClick={()=>{if(step===5)setShowLocked(financialReady);setStep(step===5?4:5)}}><Icon name="arrow_back"/>{step===6?'Documents':financialReady?'Statement':'Processing'}</button><span>Stage {step} of 7 · {step===5?'Documents':'SMS'}</span></>}
+      </div>}
       <div className="mo-topline"><button className="mo-link" onClick={()=>step===2?setStep(1):step===4?setStep(3):step===3?setStep(2):step>=5?setStep((step-1) as Step):setSearchParams({view:'overview'})} disabled={busy}><Icon name="arrow_back"/>{step===2?'Back to inspection setup':step===4?'Back to settlement':step===3?'Back to charges':step===5?'Back to statement':step===6?'Back to documents':step===7?'Back to SMS':'Back to '+profile.tenant.full_name}</button><span><Icon name={complete?'lock':'assignment'}/> {complete?'Inspection completed'+(inspectionTimestamp(inspection?.completed_at)?' · '+inspectionTimestamp(inspection?.completed_at):''):step===2?'Proposed tenancy charges · Separate from landlord expenses':inspection?`Inspection in progress · ${charges.length} ${charges.length===1?'charge':'charges'} drafted`:'Handover workspace'}</span></div>
       <section className="mo-card mo-tenancy">
         <div className="mo-identity"><div className="mo-avatar">{initials(profile.tenant.full_name)}</div><div><h2>{profile.tenant.full_name}</h2><p>{lease.propertyName} · {lease.buildingName} · Unit {lease.unitName}</p><div className="mo-identity-status"><Status status={lease.status}/>{complete&&<span className="mo-badge mo-ok"><Icon name="lock"/> Completed</span>}{!lease.notice_date&&!complete&&<span>No formal move-out notice yet</span>}</div></div></div>
@@ -361,12 +373,12 @@ export default function MoveOutSuite({organizationId,organizationName,profile,le
 
       {step===5 && (settlement&&!financialReady
         ? <section className="mo-card mo-completion-card" role="alert"><h2>Recorded statement unavailable</h2><p>The linked invoice could not be verified. The official document remains blocked.</p><button className="ra-button ra-primary" onClick={()=>{refresh();onRefresh()}}><Icon name="refresh"/> Reload statement</button></section>
-        : <FinalDocumentView doc={doc} busy={busy} onPrint={printDocument} onDownload={downloadDocument} onBack={()=>setStep(4)} onNext={()=>setStep(6)}/>)}
+        : <FinalDocumentView doc={doc} busy={busy} onPrint={printDocument} onDownload={downloadDocument} onBack={()=>{setShowLocked(financialReady);setStep(4)}} onNext={()=>setStep(6)}/>)}
       {step===6 && <SmsDeliveryView state={financialReady?smsState:'blocked'} preview={preview} delivery={recordedDelivery} reference={doc.invoiceNumber} tenantName={doc.tenantName} phone={profile.tenant.phone} error={smsError} busy={busy||smsLoading} onSend={()=>void sendSms()} onRetry={()=>void sendSms()} onCheck={()=>finalInvoiceId?void checkSms():setStep(4)} onContinue={()=>setStep(7)}/>}
       {step===7 && (closure
         ? <CloseoutComplete doc={doc} closure={closure} propertyId={lease.propertyId} unitId={lease.unit_id} onStatement={()=>setStep(5)} onDownload={downloadDocument}/>
         : <CloseoutView doc={doc} leaseStatus={lease.status} unit={lease.unitName} startDate={lease.start_date} date={confirmedDate} keys={keysReturned} vacated={vacated} busy={busy} complete={complete} onDate={setConfirmedDate} onKeys={setKeysReturned} onVacated={setVacated} onProcess={()=>setStep(4)} onStatement={()=>setStep(5)} onConfirm={()=>{setError('');setCloseConfirmation(true)}}/>)}
-      {step===7&&closeConfirmation&&<CloseoutConfirmation doc={doc} date={confirmedDate} busy={busy} error={error} onConfirm={()=>void closeout()} onCancel={()=>setCloseConfirmation(false)}/>}
+      {step===7&&!closure&&financialReady&&canStart&&closeConfirmation&&<CloseoutConfirmation doc={doc} date={confirmedDate} busy={busy} error={error} onConfirm={()=>void closeout()} onCancel={()=>setCloseConfirmation(false)}/>}
 
       {showForm && inspection && !complete && <ResidentSheet title={editCharge?'Edit repair charge':'Add repair charge'} context={profile.tenant.full_name+' · '+lease.propertyName+' '+lease.unitName} busy={busy} onClose={()=>setShowForm(false)} footer={<><button type="button" disabled={busy} className="ra-button" onClick={()=>setShowForm(false)}>Cancel</button><button disabled={busy} className="ra-button ra-primary" form="mo-charge-form" type="submit">{busy?'Saving…':'Save charge'}</button></>}>
         <form id="mo-charge-form" className="mo-charge-form" noValidate onSubmit={e=>void saveCharge(e)}>

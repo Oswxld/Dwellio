@@ -84,7 +84,47 @@ export function downloadMoveOutDraftPdf(doc:MoveOutDocument){
 const escapeHtml=(value:string)=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]??c))
 export function moveOutPrintHtml(d:MoveOutDocument){
   const e=escapeHtml
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${e(documentTitle(d))}</title><style>@page{size:A4;margin:16mm}*{box-sizing:border-box}body{font:14px Arial,sans-serif;color:#122e29;margin:0;background:white}main{position:relative;max-width:794px;margin:auto}h1{font-size:30px;margin:12px 0 8px}header{border-bottom:2px solid #122e29;padding-bottom:18px}.identity,.outcomes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:20px 0;border-bottom:1px solid #a1ada6}.identity strong{display:block;margin-top:8px;overflow-wrap:anywhere}h2{font-size:16px;margin-top:24px}.row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #a1ada6;padding:15px 0}.row strong{white-space:nowrap}.outcomes{grid-template-columns:1fr 1fr;border:0}.outcomes div{border:1px solid #a1ada6;padding:16px;break-inside:avoid}.outcomes div:last-child{border:2px solid #122e29}.outcomes strong{display:block;font-size:24px;margin-top:8px}footer{border-top:1px solid #a1ada6;padding-top:16px;font-size:12px}.watermark{position:absolute;top:40%;left:20%;font-size:92px;transform:rotate(-30deg);color:#e8eae6;z-index:-1;font-weight:bold}header,.identity,.row,.outcomes{break-inside:avoid}</style></head><body><main>${d.final?'':'<div class="watermark">DRAFT</div>'}<header><strong>${e(d.organizationName)} · Dwellio</strong><h1>${e(documentTitle(d))}</h1><p>Statement reference: ${e(d.final?d.invoiceNumber:'Unassigned (Draft)')}</p><strong>${d.final?'Official Verified Record':'DRAFT — NOT AN OFFICIAL INVOICE'}</strong><p>${e(documentIssue(d))}</p></header><div class="identity"><div>Resident<strong>${e(d.tenantName)}</strong></div><div>Property &amp; Unit<strong>${e(documentProperty(d))}</strong></div><div>${d.final?'Deposit Held':'Agreed Deposit'}<strong>${e(money(d.deposit))}</strong></div></div><h2>${d.final?'Settlement Breakdown':'Indicative Settlement Breakdown'}</h2>${documentRows(d).map(r=>`<div class="row"><span>${r.sign} ${e(r.label)}</span><strong>${r.sign==='='?'':r.sign+' '}${e(money(r.amount))}</strong></div>`).join('')}<div class="outcomes"><div>${d.final?'Payable by resident':'Indicative payable'}<strong>${e(money(d.payable))}</strong></div><div>${d.final?'Refundable to resident':'Indicative refundable'}<strong>${e(money(d.refundable))}</strong></div></div><footer>${e(footer(d))}</footer></main></body></html>`
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${e(documentTitle(d))}</title>
+  <style>
+    @page{size:A4;margin:14mm 12mm 18mm;@bottom-right{content:"Page " counter(page) " of " counter(pages);font:12px Arial;color:#506660}}
+    *{box-sizing:border-box}
+    body{font:14px/1.45 Inter,Arial,sans-serif;color:#122e29;margin:0;background:white}
+    main{position:relative;isolation:isolate;max-width:794px;margin:auto;display:flex;flex-direction:column;min-height:260mm;gap:24px;overflow-wrap:anywhere}
+    header,.row{display:flex;justify-content:space-between;gap:12px}
+    header{border-bottom:2px solid #122e29;padding-bottom:16px}
+    header>div:last-child{text-align:right;max-width:36%}
+    .org{display:flex;align-items:center;gap:6px;font-size:16px}
+    h1,h2,strong{font-family:Manrope,Arial,sans-serif}
+    h1{font-size:30px;line-height:1.3;margin:6px 0}
+    h2{font-size:16px;margin:0 0 8px}
+    p{margin:4px 0 0;color:#506660}
+    .identity,.outcomes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;font-size:12px}
+    .identity{padding:16px 0;border-bottom:1px solid #c8d3cc;color:#506660}
+    .identity strong,.outcomes strong{display:block;margin-top:4px;font-size:16px;color:#122e29}
+    .row{padding:16px 0;border-top:1px solid #c8d3cc;align-items:center}
+    .row:last-child{border-bottom:1px solid #c8d3cc}
+    .row strong{font-size:16px;text-align:right}
+    .outcomes{grid-template-columns:repeat(2,minmax(0,1fr));font-weight:600}
+    .outcomes div{border:1px solid #c8d3cc;padding:16px;border-radius:8px}
+    .outcomes div:${d.payable?'first':'last'}-child{border:2px solid #122e29}
+    .outcomes strong{font-size:30px}
+    footer{margin-top:auto;border-top:1px solid #c8d3cc;padding-top:18px;font-size:12px;color:#506660}
+    .watermark{position:absolute;top:38%;left:17%;font-size:100px;transform:rotate(-30deg);color:#122e2922;font-weight:bold;pointer-events:none;print-color-adjust:exact}
+    header,.identity,.row,.outcomes,footer{break-inside:avoid}
+    @media screen{main{padding:32px}}
+  </style></head><body><main>
+    ${d.final?'':'<div class="watermark">DRAFT</div>'}
+    <header><div><strong class="org"><svg width="24" height="24" viewBox="0 0 28 28" aria-hidden="true"><path fill="#105b4b" d="M18 2h5v23h-5.5v-9.5a4 4 0 0 0-8 0v8.7A10.5 10.5 0 0 1 13.5 4H18z"/></svg>${e(d.organizationName)}</strong>
+      <h1>${e(documentTitle(d))}</h1><p>Statement reference <strong>${e(d.final?d.invoiceNumber:'Unassigned (Draft)')}</strong></p></div>
+      <div><strong>${d.final?'Official Verified Record':'DRAFT — NOT AN OFFICIAL INVOICE'}</strong><p>${d.final?'Issued':'Inspection'} ${e(documentIssue(d))}</p></div>
+    </header>
+    <div class="identity"><div>Resident<strong>${e(d.tenantName)}</strong></div><div>Property &amp; Unit<strong>${e(documentProperty(d))}</strong></div><div>${d.final?'Deposit Held':'Agreed Deposit'}<strong>${e(money(d.deposit))}</strong></div></div>
+    <section><h2>${d.final?'Settlement Breakdown':'Indicative Settlement Breakdown'}</h2>
+      ${documentRows(d).map(r=>`<div class="row"><span>${r.sign} ${e(r.label)}</span><strong>${r.sign==='='?'':r.sign+' '}${e(money(r.amount))}</strong></div>`).join('')}
+    </section>
+    <div class="outcomes"><div>${d.final?'Payable by resident':'Indicative payable'}<strong>${e(money(d.payable))}</strong></div><div>${d.final?'Refundable to resident':'Indicative refundable'}<strong>${e(money(d.refundable))}</strong></div></div>
+    <footer>${e(d.organizationName)} · ${e(footer(d))}</footer>
+  </main></body></html>`
 }
 export function printMoveOutDraft(doc:MoveOutDocument){
   const opened=window.open('','_blank')
