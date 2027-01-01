@@ -7,11 +7,13 @@ import {
   useState,
 } from 'react'
 
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import PageSkeleton from '../components/loading/PageSkeleton'
 import BillingReadingsPanel from '../features/billing/components/BillingReadingsPanel'
-import { fetchBillingReadingsWorkspace } from '../features/billing/data/billingReadingsRepository'
+import BillingHistory, {CycleIcon} from '../features/billing/components/BillingHistory'
+import {fetchCycleDefaults,fetchCycleHistory} from '../features/billing/data/billingRepository'
+import './billing-cycle.css'
 import { fetchBillingServicesManagerData } from '../features/billing/data/billingServicesRepository'
 import type { BillingServicesManagerData } from '../features/billing/data/billingServicesRepository'
 import BillingServicesPanel from '../features/billing/components/BillingServicesPanel'
@@ -57,7 +59,7 @@ type BillingStep =
   | 'send'
 
 function localMonthKey(date = new Date()) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+  return propertyStartMonth(date.toISOString())
 }
 
 function propertyStartMonth(createdAt: string) {
@@ -84,7 +86,7 @@ function monthLabel(month: string) {
 
 function moveMonth(month: string, offset: number) {
   const [year, index] = month.split('-').map(Number)
-  const date = new Date(year, index - 1 + offset, 1)
+  const date = new Date(Date.UTC(year, index - 1 + offset, 1, 12))
   return localMonthKey(date)
 }
 
@@ -174,7 +176,11 @@ const steps: Array<{
 ]
 
 export default function BillingPage() {
-  const {canCreate} = useWorkspaceAccess()
+  const {canCreate,decision,failed,refresh} = useWorkspaceAccess()
+  const [defaults,setDefaults]=useState<string[]>([])
+  const [propertyRetry,retryProperties]=useState(0)
+  const [expanded,toggleSteps]=useState(false)
+  const creating=useRef(false)
   const [query] = useSearchParams()
   const propertyIntent = query.get('property')
   const monthIntent = query.get('month')
@@ -182,7 +188,7 @@ export default function BillingPage() {
   const [propertyId, setPropertyId] = useState('')
   const [cycles, setCycles] = useState<BillingCycle[]>([])
   const [cycleId, setCycleId] = useState('')
-  const [selectedMonth, setSelectedMonth] = useState(() => monthIntent && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthIntent) ? monthIntent : localMonthKey())
+  const [selectedMonth, setSelectedMonth] = useState(() => monthIntent && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthIntent) && monthIntent<=localMonthKey() ? monthIntent : localMonthKey())
   const [initialServices, setInitialServices] = useState<BillingServicesManagerData | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
   const loadId = useRef(0)
@@ -232,7 +238,15 @@ export default function BillingPage() {
     : currentMonth
   const isPastMonth = selectedMonth < currentMonth
   const canGoBack = selectedMonth > earliestMonth
-  const canCreateCycle = canCreate && !isPastMonth && selectedMonth >= earliestMonth
+  const permitted = canCreate && decision?.can_manage===true && property?.organization_id===decision.organization_id
+  const canCreateCycle = permitted && selectedMonth===currentMonth && selectedMonth>=earliestMonth &&
+    !!property?.unitCount && !cycle && !loading && !loadFailed && !creatingCycle
+  const previous=cycles.find(c=>c.property_id===propertyId && c.period_start.slice(0,7)<currentMonth &&
+    !c.period_start.startsWith(selectedMonth))?.period_start.slice(0,7)
+  const month=monthLabel(selectedMonth)
+  const current=monthLabel(currentMonth)
+  const jump=()=>setSelectedMonth(currentMonth)
+  const historyLink=previous && <button className="bc-btn" disabled={creatingCycle} onClick={()=>setSelectedMonth(previous)}><CycleIcon name="history"/>View {monthLabel(previous)} history</button>
 
   const currentStepNumber =
     steps.find(item => item.id === step)?.number ?? 1
@@ -292,8 +306,17 @@ export default function BillingPage() {
   useEffect(() => {
     let cancelled = false
     async function loadProperties() {
+      setLoading(true)
+      setProperties([])
+      setLoadFailed(false)
+      setError('')
       try {
-        const rows = await fetchBillingProperties()
+        if(!decision){
+          if(failed)setLoadFailed(true)
+          if(failed)setLoading(false)
+          return
+        }
+        const rows = await fetchBillingProperties(decision.organization_id)
         if (cancelled) return
         setProperties(rows)
         setPropertyId(rows.find(row => row.id === propertyIntent)?.id ?? rows[0]?.id ?? '')
@@ -308,12 +331,12 @@ export default function BillingPage() {
     }
     void loadProperties()
     return () => { cancelled = true; loadId.current += 1 }
-  }, [])
+  }, [propertyRetry,decision?.organization_id,propertyIntent,failed])
 
   useEffect(() => {
     if (!property) return
     // Property creation is the earliest available billing month.
-    const earliest = property.created_at.slice(0, 7)
+    const earliest = propertyStartMonth(property.created_at) > localMonthKey() ? localMonthKey() : propertyStartMonth(property.created_at)
     if (selectedMonth < earliest) {
       setSelectedMonth(earliest)
       return
@@ -322,6 +345,11 @@ export default function BillingPage() {
     const request = ++loadId.current
     let cancelled = false
     async function initializeBilling() {
+      setCycles([])
+      setDefaults([])
+      toggleSteps(false)
+      setShowFinalizeConfirm(false)
+      setReadingCorrection(null)
       setLoading(true)
       setLoadFailed(false)
       setError('')
@@ -344,7 +372,23 @@ export default function BillingPage() {
         if (cancelled || request !== loadId.current) return
         const found = rows.find(item => item.period_start.startsWith(selectedMonth))
         if (!found) {
+          if(selectedMonth===localMonthKey() && permitted && property!.unitCount){
+            const names=await fetchCycleDefaults(property!.id)
+            if(cancelled || request!==loadId.current)return
+            setDefaults(names)
+          }
           setCycles(rows)
+          setStep('services')
+          return
+        }
+
+        if(selectedMonth<localMonthKey()){
+          const history=await fetchCycleHistory(found)
+          if(cancelled || request!==loadId.current)return
+          setCycles(rows)
+          setCycleId(found.id)
+          setDashboard({...emptyDashboard,drafts:history.drafts,draftCount:history.drafts.length,invoiceCount:history.invoices.length})
+          setFinalizedInvoices(history.invoices)
           setStep('services')
           return
         }
@@ -354,7 +398,6 @@ export default function BillingPage() {
         if (cancelled || request !== loadId.current) return
 
         let services: BillingServicesManagerData | null = null
-        let readingsWorkspace = emptyReadings
         let invoices: FinalizedInvoiceRow[] = []
         let nextStep: BillingStep = 'services'
 
@@ -363,9 +406,6 @@ export default function BillingPage() {
           invoices = await fetchFinalizedInvoices(found, summary.drafts)
         } else if (summary.draftCount > 0) {
           nextStep = 'review'
-        } else if (summary.services.length > 0) {
-          readingsWorkspace = await fetchBillingReadingsWorkspace(property!.id, found)
-          nextStep = readingsWorkspace.complete ? 'generate' : 'readings'
         } else {
           services = await fetchBillingServicesManagerData(property!.id, found.period_end)
         }
@@ -375,7 +415,6 @@ export default function BillingPage() {
         setCycleId(found.id)
         setDashboard(summary)
         setStep(nextStep)
-        setReadings(readingsWorkspace)
         setInitialServices(services)
         setFinalizedInvoices(invoices)
       } catch (loadError) {
@@ -390,7 +429,7 @@ export default function BillingPage() {
 
     void initializeBilling()
     return () => { cancelled = true }
-  }, [property, selectedMonth, reloadKey])
+  }, [property, selectedMonth, reloadKey, permitted])
 
   const refreshDashboard = useCallback(async () => {
     if (!property || !cycle) return
@@ -444,10 +483,10 @@ export default function BillingPage() {
   }, [finalizedInvoices])
 
   useEffect(() => {
-    if ((step === 'invoices' || step === 'send') && finalizedInvoices.length > 0) {
+    if (!isPastMonth && (step === 'invoices' || step === 'send') && finalizedInvoices.length > 0) {
       void refreshInvoiceSmsStatuses()
     }
-  }, [step, finalizedInvoices, refreshInvoiceSmsStatuses])
+  }, [step, finalizedInvoices, refreshInvoiceSmsStatuses,isPastMonth])
 
   const handleReadingsCompletion = useCallback((
     _complete: boolean,
@@ -457,24 +496,18 @@ export default function BillingPage() {
   }, [])
 
   async function createCycle() {
-    if (!property || !canCreateCycle) return
-
+    if (!property || !canCreateCycle || creating.current || selectedMonth!==localMonthKey()) return
+    creating.current=true
+    setCreatingCycle(true)
     try {
-      setCreatingCycle(true)
-      setError('')
-      setSuccess('')
-
-      const newCycleId = await createCurrentBillingCycle(property.id, firstDay(selectedMonth))
-      const rows = await fetchBillingCycles(property.id)
-
-      setCycles(rows)
-      setCycleId(newCycleId)
-      setStep('services')
-      setReloadKey(key => key + 1)
-    } catch (createError) {
-      console.error('[BillingPage] cycle creation failed', createError)
-      setError(errorMessage(createError, 'Could not create billing cycle.'))
+      await createCurrentBillingCycle(property.id, firstDay(selectedMonth))
+      setLoading(true)
+      setReloadKey(key=>key+1)
+    } catch (cause) {
+      setError(errorMessage(cause,'Could not confirm cycle creation. Reload before trying again.'))
+      setLoadFailed(true)
     } finally {
+      creating.current=false
       setCreatingCycle(false)
     }
   }
@@ -765,219 +798,74 @@ export default function BillingPage() {
   }
 
   return (
-    <div className="min-h-full bg-[#edfdf3] px-4 py-5 sm:px-6 lg:px-8">
+    <div className="bc-page min-h-full px-4 py-5 sm:px-6 lg:px-8">
       <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-5">
-        <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#1e6a59]">
-              Billing
-            </span>
-            <h1 className="mt-1 text-3xl font-semibold tracking-tight text-[#111e19]">
-              Monthly billing
-            </h1>
-            <p className="mt-1 max-w-2xl text-sm leading-6 text-[#424845]">
-              Confirm property charges, record current-cycle meter readings, generate tenant drafts, then review every amount before invoices are issued.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="rounded-xl border border-[#c2c8c4]/55 bg-white px-4 py-2 shadow-sm">
-              <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#737875]">Property</span>
-              <select
-                value={propertyId}
-                onChange={event => setPropertyId(event.target.value)}
-                className="mt-0.5 bg-transparent text-sm font-semibold text-[#111e19] outline-none"
-              >
-                {properties.map(item => (
-                  <option key={item.id} value={item.id}>{item.name}</option>
-                ))}
-              </select>
-            </label>
-
-            {property && (
-              <div className="flex items-center gap-1 rounded-xl border border-[#c2c8c4]/55 bg-white px-2 py-2 shadow-sm">
-                <button
-                  type="button"
-                  aria-label="Previous billing month"
-                  disabled={!canGoBack}
-                  onClick={() => setSelectedMonth(month => moveMonth(month, -1))}
-                  className="rounded-lg px-2 py-1 font-bold text-[#1e6a59] disabled:opacity-30"
-                >‹</button>
-                <label className="min-w-[145px]">
-                  <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#737875]">Billing month</span>
-                  <input
-                    type="month"
-                    min={earliestMonth}
-                    value={selectedMonth}
-                    onChange={event => {
-                      const next = event.target.value
-                      if (next && next >= earliestMonth) setSelectedMonth(next)
-                    }}
-                    className="w-full bg-transparent text-sm font-semibold text-[#111e19] outline-none"
-                    aria-label="Select billing month"
-                  />
-                </label>
-                <button
-                  type="button"
-                  aria-label="Next billing month"
-                  onClick={() => setSelectedMonth(month => moveMonth(month, 1))}
-                  className="rounded-lg px-2 py-1 font-bold text-[#1e6a59]"
-                >›</button>
-              </div>
-            )}
-          </div>
+        <header className="bc-row bc-head"><h1>Billing</h1>
+          {property && !loadFailed && (isPastMonth ? <span className="bc-badge"><CycleIcon name="visibility"/>View only</span> :
+            !cycle && !permitted ? <span className="bc-badge bc-warn"><CycleIcon name="lock"/>Restricted</span> :
+            cycle && <span className="bc-badge bc-green">{cycle.opened_automatically?'Auto-opened':invoicesExist?'Finalised':'Draft cycle'}</span>)}
         </header>
-
-        {error && (
-          <div className="rounded-xl border border-[#ba1a1a]/20 bg-[#ffdad6] px-4 py-3 text-sm text-[#93000a]">
-            {error}
+        {property && <fieldset disabled={creatingCycle} className="bc-card bc-select" aria-label="Select property and month">
+          <label>Property<select value={propertyId} onChange={e=>setPropertyId(e.target.value)}>
+            {properties.map(p=><option key={p.id} value={p.id}>{p.name} ({p.unitCount} units)</option>)}
+          </select></label>
+          <div><label htmlFor="bc-period">Billing month</label>
+            <div className="bc-row">
+              <button className="bc-btn" aria-label="Previous month" disabled={!canGoBack} onClick={()=>setSelectedMonth(moveMonth(selectedMonth,-1))}><CycleIcon name="chevron_left"/></button>
+              <input id="bc-period" type="month" min={earliestMonth} max={currentMonth} value={selectedMonth} onChange={e=>{
+                const value=e.target.value
+                if(/^\d{4}-(0[1-9]|1[0-2])$/.test(value)&&value>=earliestMonth&&value<=currentMonth)setSelectedMonth(value)
+              }}/>
+              <button className="bc-btn" aria-label="Next month" disabled={selectedMonth>=currentMonth} onClick={()=>setSelectedMonth(moveMonth(selectedMonth,1))}><CycleIcon name="chevron_right"/></button>
+            </div>
           </div>
-        )}
-
-        {success && (
-          <div className="rounded-xl border border-[#1e6a59]/20 bg-[#a8f1db]/40 px-4 py-3 text-sm font-medium text-[#005142]">
-            {success}
-          </div>
-        )}
-
+        </fieldset>}
+        {error&&!loadFailed&&<div className="bc-card bc-error" role="alert">{error}</div>}
+        {success&&<div className="bc-card bc-green" role="status">{success}</div>}
         {loadFailed ? (
-          <section className="rounded-2xl border border-[#ba1a1a]/20 bg-white p-8 text-center">
-            <h2 className="text-xl font-semibold">Could not load billing information</h2>
-            <p className="mt-2 text-sm text-[#424845]">The selected month could not be loaded. No billing changes were made.</p>
-            <button type="button" className="mt-4 rounded-lg bg-[#1e6a59] px-5 py-2 text-white" onClick={() => setReloadKey(key => key + 1)}>Retry</button>
+          <section role="alert" className="bc-card bc-empty bc-error"><CycleIcon name="error"/>
+            <h2>Could not load billing information</h2><p>{error}</p>
+            <button className="bc-btn" onClick={()=>failed?refresh():property?setReloadKey(k=>k+1):retryProperties(k=>k+1)}>Retry loading {month}</button>
           </section>
         ) : !property ? (
-          <section className="rounded-2xl border border-[#c2c8c4]/60 bg-white p-8 text-center shadow-[0_14px_40px_rgba(22,42,35,0.06)]">
-            <h2 className="text-xl font-semibold text-[#111e19]">No active property found</h2>
-          </section>
+          <section className="bc-card bc-empty"><CycleIcon name="apartment"/><h2>No active properties</h2>
+            <p>Add or activate a property to start billing.</p><Link className="bc-btn bc-primary" to="/properties">Go to Properties</Link></section>
         ) : !cycle ? (
-          <section className="overflow-hidden rounded-2xl border border-[#c2c8c4]/60 bg-white shadow-[0_18px_50px_rgba(22,42,35,0.07)]">
-            <div className="max-w-3xl p-7 sm:p-9">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#a8f1db]/45 px-3 py-1 text-xs font-semibold text-[#005142]">
-                <span className="h-2 w-2 rounded-full bg-[#1e6a59]" />
-                {canCreate?'Ready to start':'New cycles paused'}
-              </div>
-
-              <h2 className="mt-4 text-2xl font-semibold text-[#111e19]">
-                {canCreateCycle ? `Create ${monthLabel(selectedMonth)} billing cycle` : `No billing cycle for ${monthLabel(selectedMonth)}`}
-              </h2>
-              <p className="mt-2 max-w-2xl text-sm leading-6 text-[#424845]">
-                {canCreateCycle
-                  ? 'Creating the cycle opens a draft billing period. Nothing is invoiced or sent to tenants yet.'
-                  : !canCreate ? 'Check your workspace subscription before creating a billing cycle.' : 'This past month has no billing cycle. Past billing cycles cannot be created retroactively.'}
-              </p>
-
-              {canCreateCycle && <button
-                type="button"
-                onClick={() => void createCycle()}
-                disabled={creatingCycle}
-                className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[#1e6a59] px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-[#175748] disabled:opacity-60"
-              >
-                <span className="material-symbols-outlined text-[20px]">
-                  {creatingCycle ? 'progress_activity' : 'add_circle'}
-                </span>
-                {creatingCycle ? 'Creating billing cycle…' : `Create ${monthLabel(selectedMonth)} billing cycle`}
-              </button>}
-            </div>
+          isPastMonth ? <section className="bc-card bc-empty"><CycleIcon name="event_busy"/>
+            <h2>No {month} cycle</h2><p>Past months without a billing run are view-only. New cycles can only be opened for the current billing month ({current}).</p>
+            <button className="bc-btn" onClick={jump}><CycleIcon name="today"/>Jump to {current}</button>
+          </section> : !permitted ? <section className="bc-card bc-empty bc-warn">
+            <div className="bc-notice"><CycleIcon name="gpp_maybe"/><div><h2>Cycle creation restricted</h2>
+              <p>Your current role or subscription status does not allow opening a new {month} billing cycle for {property.name}. You can still browse historical months.</p></div></div>
+            {historyLink}
+          </section> : !property.unitCount ? <section className="bc-card bc-empty"><CycleIcon name="apartment"/><h2>No units at {property.name}</h2>
+            <Link className="bc-btn" to="/properties">Go to Properties</Link>{historyLink}</section> :
+          <section className="bc-card bc-empty" aria-busy={creatingCycle}>
+            <CycleIcon name={creatingCycle?'progress_activity':'calendar_month'}/>
+            <h2 role="status">{creatingCycle?'Creating '+month+' billing cycle…':'No '+month+' cycle'}</h2>
+            <p>{property.name} · {property.occupied} of {property.unitCount} units occupied</p>
+            <p>Active services · {defaults.join(', ')||'None configured'}</p>
+            <p>Opening a cycle creates a draft. No invoices will be generated or sent.</p>
+            <button className="bc-btn bc-primary" disabled={!canCreateCycle} onClick={createCycle}>{creatingCycle?'Creating…':'Create '+month+' billing cycle'}</button>
+            {historyLink}
           </section>
         ) : isPastMonth ? (
-          <section className="space-y-5">
-            <div className="rounded-2xl border border-[#c2c8c4]/60 bg-white p-6">
-              <div className="text-xs font-bold uppercase tracking-widest text-[#1e6a59]">Historical billing — view only</div>
-              <h2 className="mt-2 text-2xl font-semibold">{monthLabel(selectedMonth)} billing</h2>
-              <p className="mt-1 text-sm text-[#424845]">{property.name} · {cycle.status.replaceAll('_', ' ')}</p>
-              <div className="mt-5 grid gap-3 sm:grid-cols-3">
-                <Metric label="Drafts" value={String(dashboard.draftCount)} />
-                <Metric label="Approved drafts" value={String(dashboard.approvedCount)} />
-                <Metric label="Finalized invoices" value={String(dashboard.invoiceCount)} />
-              </div>
-            </div>
-            {finalizedInvoices.length > 0 ? (
-              <div className="rounded-2xl bg-white p-5">
-                <h3 className="mb-4 font-semibold">Historical invoices</h3>
-                <div className="space-y-2">
-                  {finalizedInvoices.map(invoice => (
-                    <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#edfdf3] p-4">
-                      <div><div className="font-semibold">{invoice.tenantName} · {invoice.unitName}</div><div className="text-xs text-[#424845]">{invoice.invoice_number} · {invoice.status.replaceAll('_', ' ')}</div></div>
-                      <div className="font-semibold">{money(invoice.total_invoiced)}</div>
-                      <button type="button" className="text-sm font-semibold text-[#1e6a59]" onClick={() => void openFinalizedInvoice(invoice)}>View invoice</button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : dashboard.drafts.length > 0 ? (
-              <div className="rounded-2xl bg-white p-5">
-                <h3 className="mb-4 font-semibold">Historical draft records</h3>
-                {dashboard.drafts.map(draft => (
-                  <div key={draft.id} className="flex justify-between gap-3 border-b border-[#e2f2e8] py-3 text-sm">
-                    <span>{draft.tenantName} · {draft.unitName} · {draft.status}</span>
-                    <strong>{money(draft.total_payable)}</strong>
-                  </div>
-                ))}
-              </div>
-            ) : <div className="rounded-2xl bg-white p-6 text-sm text-[#424845]">This historical cycle has no generated invoices or drafts.</div>}
-          </section>
+          <BillingHistory key={cycle.id} dashboard={dashboard} invoices={finalizedInvoices} month={month} current={current}
+            jump={jump} previous={previous?monthLabel(previous):''} viewPrevious={()=>previous&&setSelectedMonth(previous)}/>
         ) : (
           <>
-            <section className="rounded-2xl border border-[#c2c8c4]/60 bg-white p-4 shadow-[0_14px_40px_rgba(22,42,35,0.06)] sm:p-5">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-semibold text-[#111e19]">
-                      {cycleLabel(cycle)} billing run
-                    </h2>
-                    <span className="rounded-full bg-[#e2f2e8] px-2.5 py-1 text-xs font-semibold capitalize text-[#424845]">
-                      {cycle.status.replaceAll('_', ' ')}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm text-[#424845]">{property.name}</p>
-                </div>
-
-                <div className="grid flex-1 grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6 xl:max-w-5xl">
-                  {steps.map(item => {
-                    const active = item.id === step
-                    const completed = item.id === 'review'
-                      ? allDraftsApproved || invoicesExist
-                      : item.id === 'invoices'
-                        ? step === 'send'
-                        : item.number < currentStepNumber
-                    const locked =
-                      (item.id === 'send' && !invoicesExist) ||
-                      (item.id === 'invoices' && !invoicesExist) ||
-                      (invoicesExist && item.number < 5) ||
-                      (!invoicesExist && draftsExist && item.number < 4)
-
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        disabled={locked || (item.number > currentStepNumber && item.id !== 'review' && item.id !== 'invoices' && item.id !== 'send')}
-                        onClick={() => navigate(item.id)}
-                        className={`flex items-center gap-2 rounded-xl border p-3 text-left transition ${
-                          active
-                            ? 'border-[#1e6a59]/35 bg-[#e7f7ee]'
-                            : 'border-transparent bg-[#edfdf3]/70'
-                        } disabled:cursor-default disabled:opacity-55`}
-                      >
-                        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                          completed
-                            ? 'bg-[#1e6a59] text-white'
-                            : active
-                              ? 'bg-[#a8f1db] text-[#005142]'
-                              : 'bg-[#dcece2] text-[#424845]'
-                        }`}>
-                          {completed ? '✓' : item.number}
-                        </span>
-                        <span className="min-w-0 text-xs font-semibold text-[#111e19] sm:text-sm">
-                          {item.title}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
+            {cycle.opened_automatically&&!invoicesExist&&<div className="bc-card bc-green" role="status">This cycle was opened automatically. Review the services and readings before issuing invoices.</div>}
+            <section className="bc-card">
+              <div className="bc-row bc-mobile"><strong>Step {currentStepNumber}/6 · {steps[currentStepNumber-1].title}</strong>
+                <button className="bc-btn" aria-expanded={expanded} onClick={()=>toggleSteps(!expanded)}>Steps <CycleIcon name={expanded?'expand_less':'expand_more'}/></button></div>
+              <nav aria-label="Billing steps" className={'bc-steps '+(expanded?'bc-open':'')}>
+                {steps.map(item=>{
+                  const locked=invoicesExist?item.number<5:draftsExist?item.number!==4:item.number>3||(item.number===3&&!readings.complete)
+                  return <button key={item.id} disabled={locked} aria-current={step===item.id?'step':undefined}
+                    onClick={()=>{navigate(item.id);toggleSteps(false)}}><span>{item.number<currentStepNumber?'✓':item.number}</span>{item.title}</button>
+                })}
+              </nav>
             </section>
-
             {step === 'services' && (
               <section className="space-y-5">
                 <BillingServicesPanel
@@ -996,7 +884,7 @@ export default function BillingPage() {
                     onClick={() => navigate('readings')}
                     className="inline-flex items-center gap-2 rounded-lg bg-[#1e6a59] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#175748]"
                   >
-                    Next: Meter readings
+                    Continue to meter readings
                     <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
                   </button>
                 </div>
@@ -1521,7 +1409,7 @@ export default function BillingPage() {
         </div>
       )}
 
-      {selectedInvoice && (
+      {selectedInvoice && !isPastMonth && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-[#edfdf3]">
           <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1735,25 +1623,6 @@ function InvoiceMetric({
         <span className={dark ? 'material-symbols-outlined flex h-9 w-9 items-center justify-center rounded-xl bg-[#00231b] text-[19px] text-[#a8f1da]' : 'material-symbols-outlined flex h-9 w-9 items-center justify-center rounded-xl bg-[#e7f7ee] text-[19px] text-[#1e6a59]'}>{icon}</span>
       </div>
       <div className={dark ? 'mt-4 text-2xl font-bold tracking-tight text-white' : 'mt-4 text-2xl font-bold tracking-tight text-[#111e19]'}>{value}</div>
-    </div>
-  )
-}
-
-function Metric({
-  label,
-  value,
-  danger = false,
-}: {
-  label: string
-  value: string
-  danger?: boolean
-}) {
-  return (
-    <div className="min-w-[120px] rounded-xl border border-[#c2c8c4]/50 bg-white px-4 py-3 shadow-sm">
-      <div className="text-[10px] font-semibold uppercase tracking-wide text-[#737875]">{label}</div>
-      <div className={`mt-1 text-sm font-bold ${danger ? 'text-[#ba1a1a]' : 'text-[#111e19]'}`}>
-        {value}
-      </div>
     </div>
   )
 }

@@ -29,6 +29,8 @@ export type BillingCycleStatus =
   | 'closed'
 
 export interface BillingProperty {
+  unitCount: number
+  occupied: number
   id: string
   organization_id: string
   name: string
@@ -36,6 +38,7 @@ export interface BillingProperty {
 }
 
 export interface BillingCycle {
+  opened_automatically?: boolean
   id: string
   property_id: string
   period_start: string

@@ -75,16 +75,21 @@ function rateApplies(
   )
 }
 
-export async function fetchBillingProperties(): Promise<BillingProperty[]> {
+export async function fetchBillingProperties(organizationId:string): Promise<BillingProperty[]> {
   const { data, error } = await supabase
     .from('properties')
-    .select('id, organization_id, name, created_at')
+    .select('id, organization_id, name, created_at, units(status)')
+    .eq('organization_id',organizationId)
+    .is('units.deleted_at',null)
+    .neq('units.status','deleted')
     .eq('status', 'active')
     .is('deleted_at', null)
     .order('name')
 
   if (error) throw error
-  return (data ?? []) as BillingProperty[]
+  return (data ?? []).map(({units,...property})=>({
+    ...property,unitCount:units.length,occupied:units.filter(u=>u.status==='occupied').length,
+  }))
 }
 
 export async function fetchWorkspaceIdentity(
@@ -134,15 +139,7 @@ export async function fetchBillingCycles(
 ): Promise<BillingCycle[]> {
   const { data, error } = await supabase
     .from('billing_cycles')
-    .select(`
-      id,
-      property_id,
-      period_start,
-      period_end,
-      status,
-      created_at,
-      updated_at
-    `)
+    .select('*') // Older installations have no automation marker.
     .eq('property_id', propertyId)
     .order('period_start', { ascending: false })
 
@@ -284,54 +281,8 @@ export async function fetchBillingDashboard(
     subscriptions = result.data ?? []
   }
 
-  const draftsResult = await supabase
-    .from('bill_drafts')
-    .select(`
-      id,
-      billing_cycle_id,
-      lease_id,
-      tenant_id,
-      unit_id,
-      billing_context,
-      current_charges,
-      previous_balance,
-      total_payable,
-      status,
-      created_at
-    `)
-    .eq('billing_cycle_id', cycle.id)
-    .neq('status', 'cancelled')
-    .order('created_at', { ascending: true })
-
-  if (draftsResult.error) throw draftsResult.error
-  const rawDrafts = draftsResult.data ?? []
-
-  const draftTenantIds = [...new Set(rawDrafts.map(draft => draft.tenant_id))]
-
-  const tenantNameMap = new Map<string, string>()
-  if (draftTenantIds.length > 0) {
-    const tenantsResult = await supabase
-      .from('tenants')
-      .select('id, full_name')
-      .in('id', draftTenantIds)
-
-    if (tenantsResult.error) throw tenantsResult.error
-
-    for (const tenant of tenantsResult.data ?? []) {
-      tenantNameMap.set(tenant.id, tenant.full_name)
-    }
-  }
-
-  const unitMap = new Map(units.map(unit => [unit.id, unit.name]))
-
-  const drafts = rawDrafts.map(draft => ({
-    ...draft,
-    current_charges: numberValue(draft.current_charges),
-    previous_balance: numberValue(draft.previous_balance),
-    total_payable: numberValue(draft.total_payable),
-    tenantName: tenantNameMap.get(draft.tenant_id) ?? 'Tenant',
-    unitName: unitMap.get(draft.unit_id) ?? 'Unit',
-  })) as BillDraftRow[]
+  const unitMap = new Map<string,string>(units.map(unit => [unit.id, unit.name]))
+  const drafts = await fetchCycleDrafts(cycle,unitMap)
 
   const utilityEligibleLeases = currentLeases.filter(
     lease => lease.status === 'active' || lease.status === 'notice_given',
@@ -695,6 +646,7 @@ export async function fetchFinalizedInvoices(
     if (!draft) return []
 
     const totalInvoiced = numberValue(
+      row.total_payable ??
       row.total_receivable ??
       row.total_amount ??
       row.amount ??
@@ -757,4 +709,88 @@ export async function finalizeBillingCycle(billingCycleId: string) {
   }
 
   return data
+}
+
+
+export async function fetchCycleDefaults(propertyId:string){
+  const {data,error}=await supabase.from('billing_services').select('name')
+    .eq('property_id',propertyId).eq('is_active',true).order('name')
+  if(error)throw error
+  return (data??[]).map(row=>String(row.name))
+}
+
+export async function fetchHistoricalInvoice(invoice:FinalizedInvoiceRow){
+  const [charges,allocations]=await Promise.all([
+    supabase.from('bill_charges').select('id,description,amount').eq('bill_draft_id',invoice.bill_draft_id).order('created_at'),
+    supabase.from('payment_allocations').select('id,amount,allocated_at,payments!inner(payment_method,reference,paid_at,status)')
+      .eq('invoice_id',invoice.id).eq('payments.status','completed').order('allocated_at'),
+  ])
+  if(charges.error)throw charges.error
+  if(allocations.error)throw allocations.error
+  const receipts=(allocations.data??[]).map(row=>{
+    const payment=Array.isArray(row.payments)?row.payments[0]:row.payments
+    return {id:row.id,method:String(payment.payment_method),reference:payment.reference,
+      date:payment.paid_at??row.allocated_at,amount:Number(row.amount)}
+  })
+  return {charges:charges.data??[],receipts}
+}
+
+async function fetchCycleDrafts(cycle:BillingCycle,unitMap:Map<string,string>){
+  const draftsResult = await supabase
+    .from('bill_drafts')
+    .select(`
+      id,
+      billing_cycle_id,
+      lease_id,
+      tenant_id,
+      unit_id,
+      billing_context,
+      current_charges,
+      previous_balance,
+      total_payable,
+      status,
+      created_at
+    `)
+    .eq('billing_cycle_id', cycle.id)
+    .neq('status', 'cancelled')
+    .order('created_at', { ascending: true })
+
+  if (draftsResult.error) throw draftsResult.error
+  const rawDrafts = draftsResult.data ?? []
+
+  const draftTenantIds = [...new Set(rawDrafts.map(draft => draft.tenant_id))]
+
+  const tenantNameMap = new Map<string, string>()
+  if (draftTenantIds.length > 0) {
+    const tenantsResult = await supabase
+      .from('tenants')
+      .select('id, full_name')
+      .in('id', draftTenantIds)
+
+    if (tenantsResult.error) throw tenantsResult.error
+
+    for (const tenant of tenantsResult.data ?? []) {
+      tenantNameMap.set(tenant.id, tenant.full_name)
+    }
+  }
+
+
+
+  return rawDrafts.map(draft => ({
+    ...draft,
+    current_charges: numberValue(draft.current_charges),
+    previous_balance: numberValue(draft.previous_balance),
+    total_payable: numberValue(draft.total_payable),
+    tenantName: tenantNameMap.get(draft.tenant_id) ?? 'Tenant',
+    unitName: unitMap.get(draft.unit_id) ?? 'Unit',
+  })) as BillDraftRow[]
+
+}
+
+// Historical records survive unit archival and changes to live service configuration.
+export async function fetchCycleHistory(cycle:BillingCycle){
+  const {data,error}=await supabase.from('units').select('id,name').eq('property_id',cycle.property_id)
+  if(error)throw error
+  const drafts=await fetchCycleDrafts(cycle,new Map((data??[]).map(u=>[u.id,u.name])))
+  return {drafts,invoices:await fetchFinalizedInvoices(cycle,drafts)}
 }
